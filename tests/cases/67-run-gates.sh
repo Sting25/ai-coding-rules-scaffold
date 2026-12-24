@@ -52,7 +52,7 @@ rg_commit() { git -C "$1" add -A && git -C "$1" commit --quiet -m "$2" >/dev/nul
 
 if [ "$RG_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no stage can be forced to DID-NOT-RUN"
-  SKIP=$((SKIP + 62))
+  SKIP=$((SKIP + 61))
 else
 
 # --- a Python project: guardrails, ruff, pytest, clean-tree -----------------
