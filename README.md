@@ -271,6 +271,15 @@ git commit -m "should be rejected"
 # → hook prints: ✗ some_module.py: Use structlog (or the project's logger), not print()
 ```
 
+To run every installed gate at once (the hook's scanners, the linters, the type check, the tests and each opt-in gate), use the one command the installer adds:
+
+```sh
+.githooks/lib/run-gates          # files changed against the base branch
+.githooks/lib/run-gates --all    # every tracked file
+```
+
+Commit first: the verdict covers committed work. It prints one line per stage (`PASS`, `FAIL` or `DID-NOT-RUN`) and exits non-zero when any stage failed or did not run: a stage whose tool is missing is reported as `DID-NOT-RUN`, not as a pass. It is one entry point that a person, a CI job or an orchestrator judging an agent's work can all call. The shipped CI workflows still run their own steps. With `--coverage-gate`, the `patch-coverage` stage can fail but cannot yet pass outside CI.
+
 Want to confirm the guardrails are actually wired up, not just present? `scaffold-doctor.sh` is not installed into your project, so run `npx ai-coding-rules-scaffold doctor` from inside your project (works no matter how you installed); or, if you have a git clone of this scaffold repo, run `<path to that clone>/scaffold-doctor.sh` with your project as the working directory. See [Check whether it's armed](./TECHNICAL.md#check-whether-its-armed) in TECHNICAL.md for what it checks.
 
 ## Platform notes

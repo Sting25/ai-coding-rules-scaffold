@@ -8,20 +8,18 @@ Rules about the code: [`coding-rules.md`](./coding-rules.md), `ruff.toml`, `esli
 
 ## Checks
 
-CI runs the same checks. Run them on **staged** content; the hook scans the index, not the working tree.
-
-Every check ends with `gate=<name> status=ran|skipped|empty checked=<n>`; a `skipped` check fails in CI, and `ran` with 0 checked is a failure, not a pass. Install the missing tool; never silence the line.
+One command runs every installed gate: the hook's scanners, the linters, the type check, the tests and each opt-in gate. CI runs the same checks. Commit first: the verdict covers committed work, and an uncommitted tree is `DID-NOT-RUN`.
 
 ```sh
-ruff check .                       # Python  (when ruff.toml / pyproject.toml present)
-npx eslint . && npx tsc --noEmit   # TS/JS   (tsc when tsconfig.json present)
-pytest                             # Python  (from the dir holding the pytest config)
-git hook run pre-commit            # size / pattern / secret / hygiene / filename guards
+.githooks/lib/run-gates            # files changed against the base branch (--base <ref> to name it)
+.githooks/lib/run-gates --all      # every tracked file
 ```
 
-- If another hook manager owns `core.hooksPath`, run `.githooks/pre-commit` directly; the doctor says which case applies.
-- These commands see everything on disk, gitignored code included. If one flags code you did not write, extend the config's ignores; never narrow the command.
-- In a monorepo, run `pytest` from the directory holding its config.
+It prints one line per stage and exits non-zero on any `FAIL` or `DID-NOT-RUN`. A stage that did not run proved nothing: install the missing tool; never silence the line. `N/A`, `DISABLED` (in `.scaffold.toml`) and `CI-ONLY` stages do not fail it.
+
+- The hook itself still runs on every commit. If another hook manager owns `core.hooksPath`, run `.githooks/pre-commit` directly; the doctor says which case applies.
+- If `--all` flags code you did not write, extend the config's ignores; never narrow the command.
+- It runs from the repository root. In a monorepo, also run `pytest` from the directory holding its config.
 - A finding in a file your branch did not touch is baseline, not yours: check the open `Lint baseline` issue (from `lint-tree.yml`, when installed) before reporting it.
 - Every hook refusal is recorded in `.git/scaffold-blocks.log` (shared by all worktrees, never the matched content); summarise it with `npx ai-coding-rules-scaffold blocks` (or `<scaffold path>/scaffold-blocks.sh`).
 - **Fix the file, not the check.** A `scaffold-allow` marker, a `.scaffold.toml` disable or downgrade, an ignore list widened over code you wrote, a skipped test, or a deleted test or workflow turns red green without fixing anything. Use one only for a genuine false positive you cannot fix, with the user's go-ahead, narrowly scoped with a recorded reason, named in the change summary. Never delete a test in the same change as the code it covered.

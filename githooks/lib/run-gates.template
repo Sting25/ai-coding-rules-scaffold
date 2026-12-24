@@ -1,0 +1,499 @@
+#!/usr/bin/env bash
+# .githooks/lib/run-gates: run every gate this project has installed and print
+# ONE verdict (#284). The same entry point for a person, CI and an orchestrator
+# that accepts an agent's work on the strength of the gates.
+#
+#   .githooks/lib/run-gates [--base <ref>] [--all] [--verbose]
+#
+# One line per stage, then one exit code:
+#   PASS         the stage ran and found nothing
+#   FAIL         the stage ran and refused
+#   DID-NOT-RUN  the stage applies to this project but could not run (a tool is
+#                missing, a check is not executable, a check reported nothing).
+#                This FAILS the command: a gate that did not run proved nothing.
+#   N/A          the stage does not apply (no config, no matching files)
+#   DISABLED     switched off in .scaffold.toml (the reason is printed)
+#   CI-ONLY      a GitHub-hosted service; it cannot run on this machine
+# Exit: 0 every applicable stage passed, 1 any FAIL or DID-NOT-RUN (or no stage
+# ran at all), 2 usage error or not a git repository.
+#
+# Scope. Quality stages (size, patterns, hygiene, ruff, eslint, prettier, php)
+# look at the files changed against the base branch, as lint.yml does, so
+# existing debt does not turn the command red. --all widens them to every
+# tracked file. Secrets and credential filenames are always whole-tree; tsc and
+# the test suites are always project-wide. The base is --base, else
+# origin/HEAD, origin/main, origin/master, main, master; with no base at all the
+# scope is the whole tree (failing toward more coverage, like ci-changed-files).
+#
+# WHY the verdict is never read off `status=ran` alone: a gate-status line says
+# a gate evaluated N items, not that it passed (the hook logs `ruff ran` after
+# a failing ruff). Each stage's own exit code is the verdict; the gate-status
+# log only separates "ran" from "skipped" and "said nothing". It runs WITHOUT
+# SCAFFOLD_GATE_STRICT so a skipped gate can be told apart from a failed one.
+#
+# The verdict covers COMMITTED work. The scanners read the git index, the
+# linters and tests read the working tree, and the two only agree when
+# everything is committed, so the first stage (`committed`) is DID-NOT-RUN when
+# anything is staged, modified or untracked (untracked tool caches aside). No
+# .scaffold.toml setting turns it off. The other stages still run and report.
+#
+# A check-* file or opt-in workflow the install manifest recorded and that is
+# now missing is DID-NOT-RUN, never silently absent. A stage that found nothing in scope is
+# shown as PASS but does not count as "something was checked": when no stage
+# checked anything the command fails.
+#
+# js_tool_installed and prettier_config_present are the pre-commit hook's own
+# predicates, kept identical on purpose (tests/cases/67 diffs the two copies).
+# bash 3.2-safe: no mapfile, no associative arrays.
+set -uo pipefail
+unset CDPATH
+case $0 in */*) _sd=${0%/*}; [ -n "$_sd" ] || _sd=/ ;; *) _sd=. ;; esac
+LIB="$(cd "$_sd" && pwd)"
+
+usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; }
+BASE_ARG=""; ALL=0; VERBOSE=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --base) [ $# -ge 2 ] || { echo "run-gates: --base needs a ref" >&2; exit 2; }; BASE_ARG=$2; shift 2 ;;
+    --all) ALL=1; shift ;;
+    --verbose) VERBOSE=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "run-gates: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run-gates: not inside a git repository" >&2; exit 2; }
+cd "$TOP" || exit 2
+unset SCAFFOLD_GATE_STRICT
+WF=.github/workflows
+TMPD=$(mktemp -d)
+trap 'rm -rf "$TMPD"' EXIT
+
+# --- results ----------------------------------------------------------------
+R_VERDICT=(); R_NAME=(); R_DETAIL=()
+N_PASS=0; N_FAIL=0; N_DNR=0; N_OTHER=0; N_CHECKED=0
+# record <verdict> <stage> <detail> [output-file]
+# PASS0 is a pass that had nothing in scope: printed as PASS, not counted in
+# N_CHECKED, so a run made only of them cannot exit 0.
+record() {
+  local v=$1
+  [ "$v" != PASS0 ] || v=PASS
+  R_VERDICT+=("$v"); R_NAME+=("$2"); R_DETAIL+=("${3:-}")
+  [ "$1" != PASS ] || N_CHECKED=$((N_CHECKED + 1))
+  case $v in
+    PASS) N_PASS=$((N_PASS + 1)) ;;
+    FAIL) N_FAIL=$((N_FAIL + 1)) ;;
+    DID-NOT-RUN) N_DNR=$((N_DNR + 1)) ;;
+    *) N_OTHER=$((N_OTHER + 1)) ;;
+  esac
+  local show=$VERBOSE
+  case $v in FAIL|DID-NOT-RUN) show=1 ;; esac
+  if [ "$show" -eq 1 ] && [ -n "${4:-}" ] && [ -s "$4" ]; then
+    echo "---- $2: $v ----"
+    cat "$4"
+    echo
+  fi
+}
+
+# run_stage <stage> <need-line 0|1> <stdin-file> <cmd...>: run one stage with a
+# private gate-status log and turn exit code plus log into a verdict.
+# need-line 1 means the command must report through gate-status; saying
+# nothing is then DID-NOT-RUN, never a silent pass.
+run_stage() {
+  local name=$1 need=$2 input=$3 rc=0 out log
+  shift 3
+  out="$TMPD/out.$$.${#R_NAME[@]}"; log="$TMPD/log.$$.${#R_NAME[@]}"
+  : >"$log"
+  SCAFFOLD_GATE_LOG="$log" "$@" <"$input" >"$out" 2>&1 || rc=$?
+  classify "$name" "$need" "$rc" "$log" "$out"
+}
+
+classify() {
+  local name=$1 need=$2 rc=$3 log=$4 out=$5 skip dis ran
+  skip=$(awk '/ status=skipped / { r = substr($0, index($0, " reason=") + 8); if (r !~ /^disabled:/) { print r; exit } }' "$log")
+  dis=$(awk '/ status=skipped / { r = substr($0, index($0, " reason=") + 8); if (r ~ /^disabled:/) { print r; exit } }' "$log")
+  ran=$(awk '/ status=(ran|empty) / { n++; c += substr($3, 9) } END { if (n) print c + 0 }' "$log")
+  if [ "$rc" -ne 0 ]; then
+    record FAIL "$name" "exit $rc" "$out"
+  elif [ -n "$skip" ]; then
+    record DID-NOT-RUN "$name" "$skip" "$out"
+  elif [ -n "$ran" ]; then
+    if [ "$ran" -eq 0 ]; then record PASS0 "$name" "nothing in scope to check" "$out"
+    else record PASS "$name" "checked=$ran" "$out"; fi
+  elif [ -n "$dis" ]; then
+    record DISABLED "$name" "$dis" "$out"
+  elif [ "$need" -eq 1 ]; then
+    record DID-NOT-RUN "$name" "exit 0 but no gate-status line: the check did not say what it evaluated" "$out"
+  else
+    record PASS "$name" "exit 0" "$out"
+  fi
+}
+
+# run_tool <stage> <cmd...>: a linter or test runner; its exit code is the verdict.
+run_tool() {
+  local name=$1 rc=0 out
+  shift
+  out="$TMPD/out.$$.${#R_NAME[@]}"
+  "$@" >"$out" 2>&1 </dev/null || rc=$?
+  if [ "$rc" -eq 0 ]; then record PASS "$name" "exit 0" "$out"; else record FAIL "$name" "exit $rc" "$out"; fi
+}
+
+# --- scope ------------------------------------------------------------------
+BASE=""; MB=""
+if [ -n "$BASE_ARG" ]; then
+  git rev-parse --verify -q "$BASE_ARG^{commit}" >/dev/null || { echo "run-gates: --base $BASE_ARG is not a commit here" >&2; exit 2; }
+  BASE=$BASE_ARG
+else
+  for b in "$(git rev-parse --abbrev-ref -q origin/HEAD 2>/dev/null || true)" origin/main origin/master main master; do
+    [ -n "$b" ] || continue
+    if git rev-parse --verify -q "$b^{commit}" >/dev/null; then BASE=$b; break; fi
+  done
+fi
+if [ -n "$BASE" ] && git rev-parse --verify -q HEAD >/dev/null; then MB=$(git merge-base "$BASE" HEAD 2>/dev/null || true); fi
+
+ALL_LIST="$TMPD/all.nul"; SCOPE_LIST="$TMPD/scope.nul"
+git -c core.quotepath=off ls-files -z >"$ALL_LIST"
+if [ "$ALL" -eq 1 ]; then
+  cp "$ALL_LIST" "$SCOPE_LIST"; SCOPE_DESC="every tracked file (--all)"
+elif [ -n "$MB" ] && git -c core.quotepath=off diff --cached -z --name-only --diff-filter=d "$MB" >"$SCOPE_LIST" 2>/dev/null; then
+  SCOPE_DESC="files changed against $BASE (merge base $(git rev-parse --short "$MB"))"
+else
+  cp "$ALL_LIST" "$SCOPE_LIST"; MB=""; SCOPE_DESC="every tracked file (no base branch found; pass --base <ref>)"
+fi
+# DIRTY: anything staged, modified or untracked, from `git status` itself, NOT
+# lib/check-clean-tree: that check honours .scaffold.toml [rules.clean-tree],
+# and a setting meant for test leftovers must not switch this stage off. Only
+# untracked tool caches are ignored. `git status` writes to a file first: read
+# through a pipe, its failure would be an empty list, which reads as clean.
+DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"; : >"$DIRTY_OUT"; SKIP_NEXT=0; STATUS_OK=1
+git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"$TMPD/status.nul" 2>"$DIRTY_OUT" || STATUS_OK=0
+while IFS= read -r -d '' rec; do
+  if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi  # a rename's origin path
+  xy=${rec:0:2}
+  case $xy in R?|C?|?R|?C) SKIP_NEXT=1 ;; esac
+  if [ "$xy" = '??' ]; then
+    case /${rec:3} in
+      */__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;
+    esac
+  fi
+  DIRTY=1; printf '%s\n' "$rec" >>"$DIRTY_OUT"
+done <"$TMPD/status.nul"
+
+SC_ALL=(); SC_PY=(); SC_JS=(); SC_PHP=()
+while IFS= read -r -d '' f; do
+  [ -n "$f" ] && [ -f "$f" ] || continue
+  SC_ALL+=("$f")
+  case "$f" in
+    *.py) SC_PY+=("$f") ;;
+    *.ts|*.tsx|*.js|*.jsx|*.cjs|*.mjs|*.vue) SC_JS+=("$f") ;;
+    *.php|*.phtml) SC_PHP+=("$f") ;;
+  esac
+done <"$SCOPE_LIST"
+
+echo "run-gates: scope is $SCOPE_DESC"
+
+if [ "$STATUS_OK" -eq 0 ]; then
+  DIRTY=1; record DID-NOT-RUN committed "git status failed, so the tree cannot be shown to be committed" "$DIRTY_OUT"
+elif [ "$DIRTY" -eq 1 ]; then
+  record DID-NOT-RUN committed "uncommitted paths: the verdict covers committed work only. Commit, then re-run" "$DIRTY_OUT"
+else
+  record PASS0 committed "nothing staged, modified or untracked (untracked tool caches ignored)"
+fi
+
+# --- predicates shared with the pre-commit hook -----------------------------
+js_tool_installed() {
+  if command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1 \
+     && node -e "require.resolve('$1/package.json')" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+prettier_config_present() {
+  local c
+  for c in .prettierrc .prettierrc.json .prettierrc.json5 .prettierrc.yaml \
+           .prettierrc.yml .prettierrc.toml .prettierrc.js .prettierrc.mjs \
+           .prettierrc.cjs .prettierrc.ts .prettierrc.mts .prettierrc.cts \
+           prettier.config.js prettier.config.mjs prettier.config.cjs \
+           prettier.config.ts prettier.config.mts prettier.config.cts; do
+    if [ -f "$c" ]; then
+      return 0
+    fi
+  done
+  if [ -f package.json ] && command -v node >/dev/null 2>&1 \
+     && node -e 'process.exit(Object.prototype.hasOwnProperty.call(require("./package.json"), "prettier") ? 0 : 1)' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+PY_TOOL_CMD=()
+if [ -r "$LIB/py-tool" ]; then
+  # shellcheck source=githooks/lib/py-tool.template
+  . "$LIB/py-tool"
+else
+  py_tool() { return 1; }
+fi
+python_project() { [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.py ]; }
+vitest_declared() {
+  [ -f package.json ] && { grep -q '"vitest"' package.json \
+    || grep -qE '"test"[[:space:]]*:[[:space:]]*"[^"]*vitest' package.json; }
+}
+count_tracked() { tr '\0' '\n' <"$ALL_LIST" | grep -cE "$1" || true; }
+rule_state() {
+  local s=""
+  [ ! -x "$LIB/scaffold-config" ] || s=$("$LIB/scaffold-config" rule-state "$1" "$2" 2>/dev/null || true)
+  echo "${s:-$2}"
+}
+
+# --- 1. guardrail scanners: every check-* in lib/, as the hook and lint.yml --
+for check in "$LIB"/check-*; do
+  [ -f "$check" ] || continue
+  cname=${check##*/}
+  case $cname in
+    check-branch|check-clean-tree|check-gitleaks) continue ;;                # commit-time; after-tests; own stage below
+    check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts) continue ;;
+  esac
+  if [ ! -x "$check" ]; then
+    record DID-NOT-RUN "${cname#check-}" ".githooks/lib/$cname is not executable (chmod +x, or re-run install.sh)"
+    continue
+  fi
+  case $cname in
+    check-secrets|check-filenames) run_stage "${cname#check-}" 1 "$ALL_LIST" "$check" ;;
+    *) run_stage "${cname#check-}" 1 "$SCOPE_LIST" "$check" ;;
+  esac
+done
+# A recorded check or opt-in workflow that is gone must not vanish from the table.
+if [ -f .githooks/.scaffold-manifest ]; then
+  while IFS= read -r mpath; do
+    [ -n "$mpath" ] && [ ! -e "$mpath" ] || continue
+    mname=${mpath##*/}; mname=${mname#check-}; mname=${mname%.yml}
+    record DID-NOT-RUN "$mname" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh with the flag that installs it; if removing it was deliberate, delete its line from the manifest)"
+  done <<EOF_MANIFEST
+$(awk '{ sub(/\r$/, "") } $3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ || $3 ~ /^\.github\/workflows\/(coverage|gitleaks|zizmor)\.yml$/ { print $3 }' .githooks/.scaffold-manifest)
+EOF_MANIFEST
+fi
+if [ -d .githooks/local.d ]; then
+  for lc in .githooks/local.d/*; do
+    if [ ! -f "$lc" ] || [ ! -x "$lc" ]; then continue; fi
+    run_stage "local.d/${lc##*/}" 0 "$SCOPE_LIST" "$lc"
+  done
+fi
+
+# --- 2. gitleaks and zizmor: opt-in, and runnable on this machine ------------
+if [ -f "$LIB/check-gitleaks" ] || [ -f "$WF/gitleaks.yml" ]; then
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    record DID-NOT-RUN gitleaks "gitleaks is not installed (https://github.com/gitleaks/gitleaks#installing)"
+  else
+    GL_OUT="$TMPD/gitleaks.out"; GL_RC=0
+    {
+      if [ "$ALL" -eq 0 ] && [ -n "$MB" ]; then gitleaks git --redact --no-banner --log-opts "$MB..HEAD" || GL_RC=$?
+      else gitleaks git --redact --no-banner || GL_RC=$?; fi
+      gitleaks git --pre-commit --staged --redact --no-banner || GL_RC=$?
+    } >"$GL_OUT" 2>&1
+    if [ "$GL_RC" -eq 0 ]; then record PASS gitleaks "exit 0 (commits in scope, plus anything staged)" "$GL_OUT"
+    else record FAIL gitleaks "exit $GL_RC" "$GL_OUT"; fi
+  fi
+fi
+if [ -f "$WF/zizmor.yml" ]; then
+  if command -v zizmor >/dev/null 2>&1; then
+    run_tool zizmor zizmor --offline --persona regular "$WF"/*.yml
+  else
+    record DID-NOT-RUN zizmor "zizmor is not installed (pip install zizmor)"
+  fi
+fi
+
+# --- 3. linters and type checks ---------------------------------------------
+if [ -f ruff.toml ] || [ -f pyproject.toml ]; then
+  if [ ${#SC_PY[@]} -eq 0 ]; then record N/A ruff "no .py files in scope"
+  elif py_tool ruff; then run_tool ruff "${PY_TOOL_CMD[@]}" check -- "${SC_PY[@]}"
+  else record DID-NOT-RUN ruff "ruff is not installed (pip install ruff)"; fi
+else
+  record N/A ruff "no ruff.toml or pyproject.toml"
+fi
+
+# Applies when eslint is configured, declared (the lockfile covers a transitive
+# install) or resolvable; a package.json kept for other tooling is not an
+# eslint project. lint.yml runs eslint whenever it resolves.
+if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
+   || { [ -f package.json ] && grep -qE '"eslint(Config)?"[[:space:]]*:' package.json; } \
+   || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; } \
+   || js_tool_installed eslint; then
+  if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"
+  elif js_tool_installed eslint; then run_tool eslint npx --no-install eslint -- "${SC_JS[@]}"
+  else record DID-NOT-RUN eslint "eslint is not installed in this project's node_modules (npm install)"; fi
+else
+  record N/A eslint "no eslint config, and eslint is neither declared nor installed"
+fi
+
+if prettier_config_present; then
+  if [ ${#SC_ALL[@]} -eq 0 ]; then record N/A prettier "no files in scope"
+  elif js_tool_installed prettier; then run_tool prettier npx --no-install prettier --check --ignore-unknown -- "${SC_ALL[@]}"
+  else record DID-NOT-RUN prettier "prettier is not installed in this project's node_modules (npm install)"; fi
+elif [ -f package.json ] && ! command -v node >/dev/null 2>&1 && grep -q '"prettier"' package.json; then
+  record DID-NOT-RUN prettier "node is not installed, so package.json's prettier setting cannot be read"
+else
+  record N/A prettier "no prettier config"
+fi
+
+# tsc is project-wide and FAILS here, as in lint.yml (the hook only warns).
+if [ -f tsconfig.json ]; then
+  if [ "$(rule_state tsc warn)" = disabled ]; then record DISABLED tsc "disabled: .scaffold.toml [rules.tsc]"
+  elif js_tool_installed typescript; then run_tool tsc npx --no-install tsc --noEmit
+  else record DID-NOT-RUN tsc "TypeScript is not installed in this project's node_modules (npm install)"; fi
+else
+  record N/A tsc "no tsconfig.json"
+fi
+
+if [ ${#SC_PHP[@]} -gt 0 ]; then
+  if command -v php >/dev/null 2>&1; then
+    PHP_OUT="$TMPD/php.out"; PHP_RC=0; : >"$PHP_OUT"
+    for f in "${SC_PHP[@]}"; do php -l "$f" >>"$PHP_OUT" 2>&1 || PHP_RC=1; done
+    if [ "$PHP_RC" -eq 0 ]; then record PASS php "checked=${#SC_PHP[@]}"; else record FAIL php "php -l found a syntax error" "$PHP_OUT"; fi
+  else
+    record DID-NOT-RUN php "php is not installed"
+  fi
+  # Configured, declared (composer.lock covers a transitive install) or
+  # installed: lint.yml runs vendor/bin/phpcs whenever it is there.
+  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || [ -x vendor/bin/phpcs ] \
+     || grep -qs 'php_codesniffer' composer.json composer.lock; then
+    if [ -x vendor/bin/phpcs ]; then run_tool phpcs ./vendor/bin/phpcs -- "${SC_PHP[@]}"
+    elif command -v phpcs >/dev/null 2>&1; then run_tool phpcs phpcs -- "${SC_PHP[@]}"
+    else record DID-NOT-RUN phpcs "phpcs is not installed (looked in vendor/bin and PATH)"; fi
+  else
+    record N/A phpcs "no phpcs ruleset, and phpcs is neither declared nor installed"
+  fi
+fi
+
+# --- 4. tests, then the checks that depend on a test run --------------------
+COVERAGE=0; [ ! -f "$WF/coverage.yml" ] || COVERAGE=1
+COV_REPORTS=(); COV_MISSING=""; TESTS_RAN=0
+
+if python_project; then
+  if py_tool pytest; then
+    PT_ARGS=()
+    if [ "$COVERAGE" -eq 1 ]; then
+      # Captured, not piped into `grep -q`: under pipefail grep closing the
+      # pipe early makes a real pytest exit non-zero and the probe read false.
+      PT_HELP=$("${PY_TOOL_CMD[@]}" --help 2>/dev/null </dev/null || true)
+      case $PT_HELP in
+        *--cov-report*) PT_ARGS=(--cov "--cov-report=xml:$TMPD/coverage.xml") ;;
+        *) COV_MISSING="pytest-cov is not installed (pip install pytest-cov)" ;;
+      esac
+    fi
+    PT_OUT="$TMPD/pytest.out"; PT_RC=0; TESTS_RAN=1
+    "${PY_TOOL_CMD[@]}" ${PT_ARGS[@]+"${PT_ARGS[@]}"} >"$PT_OUT" 2>&1 </dev/null || PT_RC=$?
+    PT_N=$(count_tracked '(^|/)(test_[^/]*\.py|[^/]*_test\.py|tests?/.*\.py)$')
+    if [ "$PT_RC" -eq 5 ] && [ "$PT_N" -eq 0 ]; then record PASS0 pytest "no test files in the tree" "$PT_OUT"
+    elif [ "$PT_RC" -eq 5 ]; then record FAIL pytest "$PT_N test file(s) present but pytest collected 0 tests" "$PT_OUT"
+    elif [ "$PT_RC" -ne 0 ]; then record FAIL pytest "exit $PT_RC" "$PT_OUT"
+    else record PASS pytest "exit 0" "$PT_OUT"; fi
+    [ ! -f "$TMPD/coverage.xml" ] || COV_REPORTS+=("$TMPD/coverage.xml")
+  else
+    record DID-NOT-RUN pytest "pytest is not installed (pip install pytest)"
+  fi
+else
+  record N/A pytest "no pyproject.toml, pytest.ini or setup.py"
+fi
+
+if vitest_declared; then
+  if js_tool_installed vitest; then
+    VT_ARGS=()
+    VT_N=$(count_tracked '\.(test|spec)\.(js|jsx|ts|tsx|mjs|cjs)$|(^|/)__tests__/.*\.(js|jsx|ts|tsx|mjs|cjs)$')
+    [ "$VT_N" -gt 0 ] || VT_ARGS+=(--passWithNoTests)
+    if [ "$COVERAGE" -eq 1 ]; then
+      if js_tool_installed @vitest/coverage-v8; then
+        VT_ARGS+=(--coverage --coverage.reporter=cobertura "--coverage.reportsDirectory=$TMPD/vcov")
+      else
+        COV_MISSING="${COV_MISSING:+$COV_MISSING; }@vitest/coverage-v8 is not installed (npm install)"
+      fi
+    fi
+    TESTS_RAN=1
+    run_tool vitest npx --no-install vitest run ${VT_ARGS[@]+"${VT_ARGS[@]}"}
+    [ ! -f "$TMPD/vcov/cobertura-coverage.xml" ] || COV_REPORTS+=("$TMPD/vcov/cobertura-coverage.xml")
+  else
+    record DID-NOT-RUN vitest "vitest is not installed in this project's node_modules (npm install)"
+  fi
+else
+  record N/A vitest "vitest is not declared in package.json"
+fi
+
+if [ "$TESTS_RAN" -eq 1 ] && [ -f "$LIB/check-clean-tree" ]; then
+  if [ "$DIRTY" -eq 1 ]; then
+    record DID-NOT-RUN clean-tree "needs a committed tree before the tests run (see the committed stage)"
+  elif [ ! -x "$LIB/check-clean-tree" ]; then
+    record DID-NOT-RUN clean-tree ".githooks/lib/check-clean-tree is not executable"
+  else
+    run_stage clean-tree 1 /dev/null "$LIB/check-clean-tree"
+  fi
+fi
+
+if [ "$COVERAGE" -eq 1 ]; then
+  COV_MIN=$(sed -n 's/^[[:space:]]*DIFF_COVER_FAIL_UNDER:[[:space:]]*"\{0,1\}\([0-9][0-9]*\)"\{0,1\}.*/\1/p' "$WF/coverage.yml" | head -n 1)
+  if [ -n "$COV_MISSING" ]; then record DID-NOT-RUN patch-coverage "$COV_MISSING"
+  elif [ -z "$MB" ]; then record DID-NOT-RUN patch-coverage "no base branch to compare against (pass --base <ref>)"
+  elif [ -z "$COV_MIN" ]; then record DID-NOT-RUN patch-coverage "DIFF_COVER_FAIL_UNDER not found in $WF/coverage.yml"
+  elif [ ${#COV_REPORTS[@]} -eq 0 ]; then record DID-NOT-RUN patch-coverage "no coverage report was produced by the test stages"
+  elif py_tool diff-cover; then
+    # coverage.yml has two halves: diff-cover, then a step that FAILS on changed
+    # source files no report measured. Only the first half exists outside the
+    # workflow, so diff-cover can fail this stage but cannot pass it (#290).
+    DC_OUT="$TMPD/diffcover.out"; DC_RC=0
+    "${PY_TOOL_CMD[@]}" "${COV_REPORTS[@]}" --compare-branch "$BASE" --fail-under "$COV_MIN" >"$DC_OUT" 2>&1 </dev/null || DC_RC=$?
+    if [ "$DC_RC" -ne 0 ]; then record FAIL "patch-coverage" "diff-cover exit $DC_RC (threshold ${COV_MIN}%)" "$DC_OUT"
+    else record DID-NOT-RUN "patch-coverage" "diff-cover passed at ${COV_MIN}%, but coverage.yml's unmeasured-file check only runs in CI, so this stage cannot pass here yet" "$DC_OUT"; fi
+  else record DID-NOT-RUN patch-coverage "diff-cover is not installed (pip install diff-cover)"; fi
+fi
+
+# --- 5. test-guard: red-green and diff-scoped mutation (opt-in) -------------
+# guard_stage <stage> <interpreter> <script> <applies 0|1> <why-not>
+# Exit 2 from these checks means "could not evaluate"; exit 1 from a mutation
+# check means it declined the diff for size. Both are DID-NOT-RUN here.
+guard_stage() {
+  local name=$1 interp=$2 script="$LIB/$3" applies=$4 rc=0 out log
+  [ -f "$script" ] || return 0
+  if [ "$applies" -ne 1 ]; then record N/A "$name" "$5"; return 0; fi
+  if [ -z "$MB" ]; then record DID-NOT-RUN "$name" "no base branch to compare against (pass --base <ref>)"; return 0; fi
+  if ! command -v "$interp" >/dev/null 2>&1; then record DID-NOT-RUN "$name" "$interp is not installed"; return 0; fi
+  out="$TMPD/out.$$.${#R_NAME[@]}"; log="$TMPD/log.$$.${#R_NAME[@]}"; : >"$log"
+  SCAFFOLD_GATE_LOG="$log" "$interp" "$script" --base "$MB" >"$out" 2>&1 </dev/null || rc=$?
+  case "$rc:$name" in
+    2:*) record DID-NOT-RUN "$name" "exit 2: the check could not evaluate this change" "$out" ;;
+    1:mutation-diff*) record DID-NOT-RUN "$name" "declined: more mutants than --max-mutants (split the change, or raise the limit)" "$out" ;;
+    *) classify "$name" 1 "$rc" "$log" "$out" ;;  # the real checks end exit 0 through gate-status
+  esac
+}
+PYP=0; python_project && PYP=1
+VTD=0; vitest_declared && VTD=1
+guard_stage red-green python3 check-red-green "$PYP" "not a Python project"
+guard_stage mutation-diff python3 check-mutation-diff "$PYP" "not a Python project"
+guard_stage red-green-ts node check-red-green-ts "$VTD" "vitest is not declared in package.json"
+guard_stage mutation-diff-ts node check-mutation-diff-ts "$VTD" "vitest is not declared in package.json"
+
+# --- 6. gates only GitHub can run -------------------------------------------
+[ ! -f "$WF/dependency-review.yml" ] || record CI-ONLY dependency-review "GitHub's dependency review runs on the pull request"
+[ ! -f "$WF/socket-security.yml" ] || record CI-ONLY socket-security "the Socket app runs on the pull request"
+[ ! -f "$WF/lint-tree.yml" ] || record CI-ONLY lint-tree "advisory and scheduled; run-gates --all covers the same whole-tree scope"
+
+# --- verdict ----------------------------------------------------------------
+echo
+i=0
+while [ "$i" -lt "${#R_NAME[@]}" ]; do
+  printf '%-12s %-26s %s\n' "${R_VERDICT[$i]}" "${R_NAME[$i]}" "${R_DETAIL[$i]}"
+  i=$((i + 1))
+done
+echo
+if [ "$ALL" -eq 0 ] && [ -n "$MB" ] && [ ! -s "$SCOPE_LIST" ]; then
+  echo "note: no files differ from $BASE, so the changed-file stages had nothing to check. Use --all, or --base <ref>."
+fi
+SUMMARY="$N_PASS passed, $N_FAIL failed, $N_DNR did not run, $N_OTHER not applicable, disabled or CI-only"
+if [ "$N_FAIL" -gt 0 ] || [ "$N_DNR" -gt 0 ]; then
+  echo "run-gates: FAIL ($SUMMARY)"
+  exit 1
+fi
+if [ "$N_CHECKED" -eq 0 ]; then
+  echo "run-gates: FAIL (no stage checked anything; $SUMMARY)"
+  exit 1
+fi
+echo "run-gates: PASS ($SUMMARY)"
+exit 0

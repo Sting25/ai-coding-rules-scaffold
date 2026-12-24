@@ -85,6 +85,14 @@ The hook is only a local convenience, because `git commit` with the hook-skip
 flag runs no hook. The real guard is GitHub's server-side rule (entry 20),
 whose "Do not allow bypassing the above settings" option applies it to admins.
 `check-clean-tree` is a CI step, not a commit scanner (entry 4).
+`run-gates` is the one command that runs everything this document installs:
+the scanners, the linters, the type check, the tests and each opt-in gate. It
+prints one line per stage (`PASS`, `FAIL`, `DID-NOT-RUN`) and exits non-zero
+when any stage failed or did not run. It is one entry point that a person, a
+CI job or an orchestrator judging an agent's work can all call; the shipped
+workflows still run their own steps. Commit first, then run
+`.githooks/lib/run-gates` (files changed against the base branch) or
+`.githooks/lib/run-gates --all`.
 
 **Prerequisites:** bash, git. No other tool.
 
@@ -95,7 +103,8 @@ cp "$SCAFFOLD/githooks/lib/scaffold-config.template" .githooks/lib/scaffold-conf
 cp "$SCAFFOLD/githooks/lib/py-tool.template" .githooks/lib/py-tool
 cp "$SCAFFOLD/githooks/lib/gate-status.template" .githooks/lib/gate-status
 cp "$SCAFFOLD/githooks/lib/refusal-log.template" .githooks/lib/refusal-log
-chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log
+cp "$SCAFFOLD/githooks/lib/run-gates.template" .githooks/lib/run-gates
+chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates
 git config core.hooksPath .githooks
 ```
 
@@ -421,6 +430,10 @@ echo "verified: tests.yml is present and valid"
 ```sh remove=ci-tests
 rm -f .github/workflows/tests.yml .github/workflows/coverage.yml
 ```
+
+If `install.sh` put `coverage.yml` there, also delete its line from
+`.githooks/.scaffold-manifest`. `run-gates` reports a recorded workflow that
+is missing as `DID-NOT-RUN` until the line is gone.
 
 ## 5. The rules documents and the agent entry point
 
@@ -775,6 +788,10 @@ echo "verified: gitleaks local pass and CI gate present"
 rm -f .githooks/lib/check-gitleaks .github/workflows/gitleaks.yml
 ```
 
+If `install.sh` put these there, also delete their lines from
+`.githooks/.scaffold-manifest`: `run-gates` reports a recorded file that is
+missing as `DID-NOT-RUN` until its line is gone.
+
 ## 17. Supply-chain CI gates
 
 Each is one workflow file, each adds a third-party dependency, so each is a
@@ -810,6 +827,9 @@ echo "verified: dependency-review and zizmor workflows present"
 ```sh remove=supply-chain-ci
 rm -f .github/workflows/dependency-review.yml .github/workflows/zizmor.yml .github/workflows/socket-security.yml .github/workflows/lint-tree.yml
 ```
+
+If `install.sh` put `zizmor.yml` there, also delete its line from
+`.githooks/.scaffold-manifest` (see entry 16).
 
 ## 18. Test-integrity gate (red-green and mutation)
 
