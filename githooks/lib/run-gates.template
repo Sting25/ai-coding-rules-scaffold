@@ -160,12 +160,13 @@ elif [ -n "$MB" ] && git -c core.quotepath=off diff --cached -z --name-only --di
 else
   cp "$ALL_LIST" "$SCOPE_LIST"; MB=""; SCOPE_DESC="every tracked file (no base branch found; pass --base <ref>)"
 fi
-# DIRTY: anything staged, modified or untracked, read straight from `git
-# status`. Deliberately NOT lib/check-clean-tree: that check honours
-# .scaffold.toml [rules.clean-tree] (disabled, warn, exclude), and a setting
-# meant for test leftovers must not switch this stage off. Only untracked
-# tool caches are ignored, so a second run is not red from the first.
-DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"; : >"$DIRTY_OUT"; SKIP_NEXT=0
+# DIRTY: anything staged, modified or untracked, from `git status` itself, NOT
+# lib/check-clean-tree: that check honours .scaffold.toml [rules.clean-tree],
+# and a setting meant for test leftovers must not switch this stage off. Only
+# untracked tool caches are ignored. `git status` writes to a file first: read
+# through a pipe, its failure would be an empty list, which reads as clean.
+DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"; : >"$DIRTY_OUT"; SKIP_NEXT=0; STATUS_OK=1
+git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"$TMPD/status.nul" 2>"$DIRTY_OUT" || STATUS_OK=0
 while IFS= read -r -d '' rec; do
   if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi  # a rename's origin path
   xy=${rec:0:2}
@@ -176,7 +177,7 @@ while IFS= read -r -d '' rec; do
     esac
   fi
   DIRTY=1; printf '%s\n' "$rec" >>"$DIRTY_OUT"
-done < <(git status --porcelain=v1 -z --untracked-files=all 2>/dev/null)
+done <"$TMPD/status.nul"
 
 SC_ALL=(); SC_PY=(); SC_JS=(); SC_PHP=()
 while IFS= read -r -d '' f; do
@@ -191,10 +192,12 @@ done <"$SCOPE_LIST"
 
 echo "run-gates: scope is $SCOPE_DESC"
 
-if [ "$DIRTY" -eq 1 ]; then
+if [ "$STATUS_OK" -eq 0 ]; then
+  DIRTY=1; record DID-NOT-RUN committed "git status failed, so the tree cannot be shown to be committed" "$DIRTY_OUT"
+elif [ "$DIRTY" -eq 1 ]; then
   record DID-NOT-RUN committed "uncommitted paths: the verdict covers committed work only. Commit, then re-run" "$DIRTY_OUT"
 else
-  record PASS0 committed "nothing staged, modified or untracked"
+  record PASS0 committed "nothing staged, modified or untracked (untracked tool caches ignored)"
 fi
 
 # --- predicates shared with the pre-commit hook -----------------------------
@@ -260,13 +263,12 @@ for check in "$LIB"/check-*; do
     *) run_stage "${cname#check-}" 1 "$SCOPE_LIST" "$check" ;;
   esac
 done
-# A check (or an opt-in workflow a stage below keys on) that the installer
-# recorded and that is gone must not vanish from the table.
+# A recorded check or opt-in workflow that is gone must not vanish from the table.
 if [ -f .githooks/.scaffold-manifest ]; then
   while IFS= read -r mpath; do
     [ -n "$mpath" ] && [ ! -e "$mpath" ] || continue
     mname=${mpath##*/}; mname=${mname#check-}; mname=${mname%.yml}
-    record DID-NOT-RUN "$mname" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh, or drop its manifest line if removing it was deliberate)"
+    record DID-NOT-RUN "$mname" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh with the flag that installs it; if removing it was deliberate, delete its line from the manifest)"
   done <<EOF_MANIFEST
 $(awk '{ sub(/\r$/, "") } $3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ || $3 ~ /^\.github\/workflows\/(coverage|gitleaks|zizmor)\.yml$/ { print $3 }' .githooks/.scaffold-manifest)
 EOF_MANIFEST
@@ -314,7 +316,7 @@ fi
 # install) or resolvable; a package.json kept for other tooling is not an
 # eslint project. lint.yml runs eslint whenever it resolves.
 if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
-   || { [ -f package.json ] && grep -q '"eslint' package.json; } \
+   || { [ -f package.json ] && grep -q '"eslint"[[:space:]]*:' package.json; } \
    || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; } \
    || js_tool_installed eslint; then
   if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"

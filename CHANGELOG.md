@@ -18,8 +18,9 @@ versioning follows [SemVer](https://semver.org/).
   its executable bit removed and a check that exits 0 without reporting what
   it evaluated are all `DID-NOT-RUN`. Quality stages look at the files changed
   against the base branch (`--base <ref>`), `--all` at every tracked file.
-  The verdict covers committed work: anything staged, modified or untracked is
-  `DID-NOT-RUN` at the `committed` stage. A check the install manifest recorded
+  The verdict covers committed work: anything staged, modified or untracked
+  (untracked tool caches such as `__pycache__` and `node_modules` aside) is
+  `DID-NOT-RUN` at the `committed` stage, and so is a failing `git status`. A check the install manifest recorded
   (or the coverage, gitleaks or zizmor workflow) and that is now missing is
   `DID-NOT-RUN` too. With `--coverage-gate`, the
   `patch-coverage` stage can fail but cannot pass outside CI yet (#290).

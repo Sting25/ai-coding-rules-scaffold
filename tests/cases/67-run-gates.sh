@@ -52,7 +52,7 @@ rg_commit() { git -C "$1" add -A && git -C "$1" commit --quiet -m "$2" >/dev/nul
 
 if [ "$RG_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no stage can be forced to DID-NOT-RUN"
-  SKIP=$((SKIP + 61))
+  SKIP=$((SKIP + 62))
 else
 
 # --- a Python project: guardrails, ruff, pytest, clean-tree -----------------
@@ -115,6 +115,12 @@ printf 'leak\n' >"$RG/leak.txt"
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "clean-tree disabled in .scaffold.toml does not switch the committed stage off" 1 '^DID-NOT-RUN +committed +uncommitted paths' 'leak.txt'
 rm -f "$RG/leak.txt"; git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
+# A `git status` that fails must not read as a clean tree.
+git -C "$RG" config status.showUntrackedFiles bogus
+printf 'leak\n' >"$RG/leak.txt"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "a failing git status is DID-NOT-RUN at committed, never a clean tree" 1 '^DID-NOT-RUN +committed +git status failed'
+git -C "$RG" config --unset status.showUntrackedFiles; rm -f "$RG/leak.txt"
 mkdir -p "$RG/__pycache__"; : >"$RG/__pycache__/a.cpython-312.pyc"
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "an untracked tool cache does not count as uncommitted work" 0 '^PASS +committed ' '^run-gates: PASS \('

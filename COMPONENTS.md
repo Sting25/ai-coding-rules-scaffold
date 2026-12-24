@@ -431,6 +431,10 @@ echo "verified: tests.yml is present and valid"
 rm -f .github/workflows/tests.yml .github/workflows/coverage.yml
 ```
 
+If `install.sh` put `coverage.yml` there, also delete its line from
+`.githooks/.scaffold-manifest`. `run-gates` reports a recorded workflow that
+is missing as `DID-NOT-RUN` until the line is gone.
+
 ## 5. The rules documents and the agent entry point
 
 `coding-rules.md` and `operational-rules.md` are the rules an AI agent follows
@@ -784,6 +788,10 @@ echo "verified: gitleaks local pass and CI gate present"
 rm -f .githooks/lib/check-gitleaks .github/workflows/gitleaks.yml
 ```
 
+If `install.sh` put these there, also delete their lines from
+`.githooks/.scaffold-manifest`: `run-gates` and the doctor report a recorded
+file that is missing until its line is gone.
+
 ## 17. Supply-chain CI gates
 
 Each is one workflow file, each adds a third-party dependency, so each is a
@@ -819,6 +827,9 @@ echo "verified: dependency-review and zizmor workflows present"
 ```sh remove=supply-chain-ci
 rm -f .github/workflows/dependency-review.yml .github/workflows/zizmor.yml .github/workflows/socket-security.yml .github/workflows/lint-tree.yml
 ```
+
+If `install.sh` put `zizmor.yml` there, also delete its line from
+`.githooks/.scaffold-manifest` (see entry 16).
 
 ## 18. Test-integrity gate (red-green and mutation)
 
