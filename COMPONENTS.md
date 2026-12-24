@@ -789,8 +789,8 @@ rm -f .githooks/lib/check-gitleaks .github/workflows/gitleaks.yml
 ```
 
 If `install.sh` put these there, also delete their lines from
-`.githooks/.scaffold-manifest`: `run-gates` and the doctor report a recorded
-file that is missing until its line is gone.
+`.githooks/.scaffold-manifest`: `run-gates` reports a recorded file that is
+missing as `DID-NOT-RUN` until its line is gone.
 
 ## 17. Supply-chain CI gates
 

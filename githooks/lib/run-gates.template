@@ -316,7 +316,7 @@ fi
 # install) or resolvable; a package.json kept for other tooling is not an
 # eslint project. lint.yml runs eslint whenever it resolves.
 if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
-   || { [ -f package.json ] && grep -q '"eslint"[[:space:]]*:' package.json; } \
+   || { [ -f package.json ] && grep -qE '"eslint(Config)?"[[:space:]]*:' package.json; } \
    || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; } \
    || js_tool_installed eslint; then
   if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"

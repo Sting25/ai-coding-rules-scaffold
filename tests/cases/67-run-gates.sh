@@ -52,7 +52,7 @@ rg_commit() { git -C "$1" add -A && git -C "$1" commit --quiet -m "$2" >/dev/nul
 
 if [ "$RG_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no stage can be forced to DID-NOT-RUN"
-  SKIP=$((SKIP + 62))
+  SKIP=$((SKIP + 63))
 else
 
 # --- a Python project: guardrails, ruff, pytest, clean-tree -----------------
@@ -260,6 +260,12 @@ printf 'export const y = 1;\n' >"$RG/y.ts"; printf '<?php echo 1;\n' >"$RG/x.php
 rg_commit "$RG" "feat: package.json without eslint, composer.json without phpcs"
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "eslint and phpcs neither declared nor installed are N/A" 1 '^N/A +eslint +no eslint config, and eslint is neither declared nor installed' '^N/A +phpcs '
+# An eslintConfig key is an eslint config: without eslint installed, DID-NOT-RUN.
+printf '{ "name": "x", "eslintConfig": { "root": true }, "devDependencies": { "vitest": "1.0.0" } }\n' >"$RG/package.json"
+rg_commit "$RG" "chore: eslintConfig key"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "package.json's eslintConfig key makes eslint apply" 1 '^DID-NOT-RUN +eslint '
+git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
 # Installed but not declared by name (a transitive install): both still run.
 RG_ESBIN=$(mktemp -d); cp "$RG_OKBIN"/* "$RG_ESBIN/"
 rg_stub "$RG_ESBIN" node 0; rg_stub "$RG_ESBIN" php 0; rg_stub "$RG_ESBIN" npx 1
