@@ -85,6 +85,12 @@ The hook is only a local convenience, because `git commit` with the hook-skip
 flag runs no hook. The real guard is GitHub's server-side rule (entry 20),
 whose "Do not allow bypassing the above settings" option applies it to admins.
 `check-clean-tree` is a CI step, not a commit scanner (entry 4).
+`run-gates` is the one command that runs everything this document installs:
+the scanners, the linters, the type check, the tests and each opt-in gate. It
+prints one line per stage (`PASS`, `FAIL`, `DID-NOT-RUN`) and exits non-zero
+when any stage failed or did not run, so a person, CI and an orchestrator
+judging an agent's work all read the same verdict. Run `.githooks/lib/run-gates`
+(files changed against the base branch) or `.githooks/lib/run-gates --all`.
 
 **Prerequisites:** bash, git. No other tool.
 
@@ -95,7 +101,8 @@ cp "$SCAFFOLD/githooks/lib/scaffold-config.template" .githooks/lib/scaffold-conf
 cp "$SCAFFOLD/githooks/lib/py-tool.template" .githooks/lib/py-tool
 cp "$SCAFFOLD/githooks/lib/gate-status.template" .githooks/lib/gate-status
 cp "$SCAFFOLD/githooks/lib/refusal-log.template" .githooks/lib/refusal-log
-chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log
+cp "$SCAFFOLD/githooks/lib/run-gates.template" .githooks/lib/run-gates
+chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates
 git config core.hooksPath .githooks
 ```
 

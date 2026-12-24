@@ -8,6 +8,18 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **`run-gates`: one command runs every installed gate and gives one verdict
+  (#284).** New `githooks/lib/run-gates.template`, installed as
+  `.githooks/lib/run-gates`. It runs the hook's scanners, `local.d` checks,
+  ruff, eslint, prettier, tsc, php, pytest, vitest and each installed opt-in
+  gate (gitleaks, zizmor, patch coverage, red-green, mutation), prints one line
+  per stage (`PASS`, `FAIL`, `DID-NOT-RUN`, `N/A`, `DISABLED`, `CI-ONLY`) and
+  exits 1 when any stage failed or did not run. A missing tool, a check with
+  its executable bit removed and a check that exits 0 without reporting what
+  it evaluated are all `DID-NOT-RUN`. Quality stages look at the files changed
+  against the base branch (`--base <ref>`), `--all` at every tracked file.
+  `AGENTS.md` now names this one command in place of four.
+
 - **`check-clean-tree`: CI fails when the test suite leaves files behind
   (#219).** New `githooks/lib/check-clean-tree.template`, run as a step after
   the tests in `tests.yml` (both jobs) and `coverage.yml`. It lists every

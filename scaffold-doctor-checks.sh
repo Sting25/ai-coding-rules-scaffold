@@ -146,6 +146,15 @@ for chk in check-size check-large-files check-patterns check-filenames check-sec
     ok "lib/$chk armed"
   fi
 done
+# run-gates is the one command that runs every gate (#284). Absent is "not
+# adopted"; recorded in the manifest and now gone or not executable is a gap,
+# because whoever accepts work on that command's verdict has lost it.
+if [ -x .githooks/lib/run-gates ]; then
+  ok "lib/run-gates installed (every gate, one verdict: .githooks/lib/run-gates)"
+elif [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/run-gates\$" .githooks/.scaffold-manifest; then
+  gap "lib/run-gates was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable" \
+      "re-run install.sh to restore it"
+fi
 # The opt-in checks arrive only with their flag, so absence is not a gap. Once
 # one IS on disk the same rule applies: a check nothing calls is decoration,
 # whichever flag installed it.

@@ -137,6 +137,7 @@ CASE_FLOORS=(
   "64-clean-tree-gate.sh:24"
   "65-branch-gate.sh:38"
   "66-worktree-sweep-report.sh:21"
+  "67-run-gates.sh:45"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and
