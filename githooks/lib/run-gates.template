@@ -34,11 +34,11 @@
 # The verdict covers COMMITTED work. The scanners read the git index, the
 # linters and tests read the working tree, and the two only agree when
 # everything is committed, so the first stage (`committed`) is DID-NOT-RUN when
-# anything is staged, modified or untracked (lib/check-clean-tree decides, with
-# its exclusions for caches). The other stages still run and report.
+# anything is staged, modified or untracked (untracked tool caches aside). No
+# .scaffold.toml setting turns it off. The other stages still run and report.
 #
-# A check-* file the install manifest recorded and that is now missing is
-# DID-NOT-RUN, never silently absent. A stage that found nothing in scope is
+# A check-* file or opt-in workflow the install manifest recorded and that is
+# now missing is DID-NOT-RUN, never silently absent. A stage that found nothing in scope is
 # shown as PASS but does not count as "something was checked": when no stage
 # checked anything the command fails.
 #
@@ -160,18 +160,23 @@ elif [ -n "$MB" ] && git -c core.quotepath=off diff --cached -z --name-only --di
 else
   cp "$ALL_LIST" "$SCOPE_LIST"; MB=""; SCOPE_DESC="every tracked file (no base branch found; pass --base <ref>)"
 fi
-# DIRTY: anything uncommitted (what clean-tree judges). UNSCANNED: unstaged or
-# untracked paths, which the index-reading scanners cannot see.
-# DIRTY: anything staged, modified or untracked. lib/check-clean-tree decides
-# when it is installed (it ignores caches such as __pycache__ and honours
-# .scaffold.toml [rules.clean-tree]); without it, plain `git status` does.
-DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"
-if [ -x "$LIB/check-clean-tree" ]; then
-  SCAFFOLD_GATE_LOG=/dev/null "$LIB/check-clean-tree" >"$DIRTY_OUT" 2>&1 </dev/null || DIRTY=1
-else
-  git status --porcelain >"$DIRTY_OUT" 2>/dev/null
-  [ ! -s "$DIRTY_OUT" ] || DIRTY=1
-fi
+# DIRTY: anything staged, modified or untracked, read straight from `git
+# status`. Deliberately NOT lib/check-clean-tree: that check honours
+# .scaffold.toml [rules.clean-tree] (disabled, warn, exclude), and a setting
+# meant for test leftovers must not switch this stage off. Only untracked
+# tool caches are ignored, so a second run is not red from the first.
+DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"; : >"$DIRTY_OUT"; SKIP_NEXT=0
+while IFS= read -r -d '' rec; do
+  if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi  # a rename's origin path
+  xy=${rec:0:2}
+  case $xy in R?|C?|?R|?C) SKIP_NEXT=1 ;; esac
+  if [ "$xy" = '??' ]; then
+    case /${rec:3} in
+      */__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;
+    esac
+  fi
+  DIRTY=1; printf '%s\n' "$rec" >>"$DIRTY_OUT"
+done < <(git status --porcelain=v1 -z --untracked-files=all 2>/dev/null)
 
 SC_ALL=(); SC_PY=(); SC_JS=(); SC_PHP=()
 while IFS= read -r -d '' f; do
@@ -255,14 +260,15 @@ for check in "$LIB"/check-*; do
     *) run_stage "${cname#check-}" 1 "$SCOPE_LIST" "$check" ;;
   esac
 done
-# A check the installer recorded and that is gone must not vanish from the
-# table: the loop above only sees files that are still on disk.
+# A check (or an opt-in workflow a stage below keys on) that the installer
+# recorded and that is gone must not vanish from the table.
 if [ -f .githooks/.scaffold-manifest ]; then
   while IFS= read -r mpath; do
     [ -n "$mpath" ] && [ ! -e "$mpath" ] || continue
-    record DID-NOT-RUN "${mpath##*/check-}" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh)"
+    mname=${mpath##*/}; mname=${mname#check-}; mname=${mname%.yml}
+    record DID-NOT-RUN "$mname" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh, or drop its manifest line if removing it was deliberate)"
   done <<EOF_MANIFEST
-$(awk '$3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ { print $3 }' .githooks/.scaffold-manifest)
+$(awk '{ sub(/\r$/, "") } $3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ || $3 ~ /^\.github\/workflows\/(coverage|gitleaks|zizmor)\.yml$/ { print $3 }' .githooks/.scaffold-manifest)
 EOF_MANIFEST
 fi
 if [ -d .githooks/local.d ]; then
@@ -304,15 +310,18 @@ else
   record N/A ruff "no ruff.toml or pyproject.toml"
 fi
 
-# Applies when the project has an eslint config or declares eslint; a
-# package.json kept for other tooling is not an eslint project.
+# Applies when eslint is configured, declared (the lockfile covers a transitive
+# install) or resolvable; a package.json kept for other tooling is not an
+# eslint project. lint.yml runs eslint whenever it resolves.
 if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
-   || { [ -f package.json ] && grep -q '"eslint' package.json; }; then
+   || { [ -f package.json ] && grep -q '"eslint' package.json; } \
+   || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; } \
+   || js_tool_installed eslint; then
   if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"
   elif js_tool_installed eslint; then run_tool eslint npx --no-install eslint -- "${SC_JS[@]}"
   else record DID-NOT-RUN eslint "eslint is not installed in this project's node_modules (npm install)"; fi
 else
-  record N/A eslint "no eslint config, and eslint is not declared in package.json"
+  record N/A eslint "no eslint config, and eslint is neither declared nor installed"
 fi
 
 if prettier_config_present; then
@@ -342,10 +351,15 @@ if [ ${#SC_PHP[@]} -gt 0 ]; then
   else
     record DID-NOT-RUN php "php is not installed"
   fi
-  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || { [ -f composer.json ] && grep -q 'php_codesniffer' composer.json; }; then
+  # Configured, declared (composer.lock covers a transitive install) or
+  # installed: lint.yml runs vendor/bin/phpcs whenever it is there.
+  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || [ -x vendor/bin/phpcs ] \
+     || grep -qs 'php_codesniffer' composer.json composer.lock; then
     if [ -x vendor/bin/phpcs ]; then run_tool phpcs ./vendor/bin/phpcs -- "${SC_PHP[@]}"
     elif command -v phpcs >/dev/null 2>&1; then run_tool phpcs phpcs -- "${SC_PHP[@]}"
     else record DID-NOT-RUN phpcs "phpcs is not installed (looked in vendor/bin and PATH)"; fi
+  else
+    record N/A phpcs "no phpcs ruleset, and phpcs is neither declared nor installed"
   fi
 fi
 

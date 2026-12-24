@@ -20,7 +20,8 @@ versioning follows [SemVer](https://semver.org/).
   against the base branch (`--base <ref>`), `--all` at every tracked file.
   The verdict covers committed work: anything staged, modified or untracked is
   `DID-NOT-RUN` at the `committed` stage. A check the install manifest recorded
-  and that is now missing is `DID-NOT-RUN` too. With `--coverage-gate`, the
+  (or the coverage, gitleaks or zizmor workflow) and that is now missing is
+  `DID-NOT-RUN` too. With `--coverage-gate`, the
   `patch-coverage` stage can fail but cannot pass outside CI yet (#290).
   `AGENTS.md` now names this one command in place of four.
 

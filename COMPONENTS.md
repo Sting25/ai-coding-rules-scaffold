@@ -88,9 +88,11 @@ whose "Do not allow bypassing the above settings" option applies it to admins.
 `run-gates` is the one command that runs everything this document installs:
 the scanners, the linters, the type check, the tests and each opt-in gate. It
 prints one line per stage (`PASS`, `FAIL`, `DID-NOT-RUN`) and exits non-zero
-when any stage failed or did not run, so a person, CI and an orchestrator
-judging an agent's work all read the same verdict. Run `.githooks/lib/run-gates`
-(files changed against the base branch) or `.githooks/lib/run-gates --all`.
+when any stage failed or did not run. It is one entry point that a person, a
+CI job or an orchestrator judging an agent's work can all call; the shipped
+workflows still run their own steps. Commit first, then run
+`.githooks/lib/run-gates` (files changed against the base branch) or
+`.githooks/lib/run-gates --all`.
 
 **Prerequisites:** bash, git. No other tool.
 

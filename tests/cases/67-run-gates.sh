@@ -52,7 +52,7 @@ rg_commit() { git -C "$1" add -A && git -C "$1" commit --quiet -m "$2" >/dev/nul
 
 if [ "$RG_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no stage can be forced to DID-NOT-RUN"
-  SKIP=$((SKIP + 55))
+  SKIP=$((SKIP + 62))
 else
 
 # --- a Python project: guardrails, ruff, pytest, clean-tree -----------------
@@ -108,6 +108,17 @@ printf '\n' >>"$RG/a.py"; git -C "$RG" add a.py
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "a staged but uncommitted change is DID-NOT-RUN at committed" 1 '^DID-NOT-RUN +committed '
 git -C "$RG" reset --quiet --hard HEAD
+# [rules.clean-tree] is about test leftovers; it must not switch `committed` off.
+printf '[rules.clean-tree]\ndisabled = true\nreason = "case 67"\nby = "test"\n' >>"$RG/.scaffold.toml"
+rg_commit "$RG" "chore: disable clean-tree"
+printf 'leak\n' >"$RG/leak.txt"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "clean-tree disabled in .scaffold.toml does not switch the committed stage off" 1 '^DID-NOT-RUN +committed +uncommitted paths' 'leak.txt'
+rm -f "$RG/leak.txt"; git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
+mkdir -p "$RG/__pycache__"; : >"$RG/__pycache__/a.cpython-312.pyc"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "an untracked tool cache does not count as uncommitted work" 0 '^PASS +committed ' '^run-gates: PASS \('
+rm -rf "$RG/__pycache__"
 rg_run "$RG" "$RG_OKBIN" --base HEAD
 rg_expect "a base equal to HEAD passes on the whole-tree stages and says nothing changed" 0 '^note: no files differ from HEAD' '^PASS +secrets +checked='
 
@@ -128,6 +139,11 @@ git -C "$RG" rm --quiet .githooks/lib/check-secrets
 rg_commit "$RG" "chore: drop a scanner"
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "a committed deletion of a recorded check is DID-NOT-RUN, not a quieter table" 1 '^DID-NOT-RUN +secrets +\.githooks/lib/check-secrets is recorded in \.githooks/\.scaffold-manifest and is now missing'
+# A manifest with CRLF line endings must not hide the missing check.
+awk '{ printf "%s\r\n", $0 }' "$RG/.githooks/.scaffold-manifest" >"$RG_B/manifest.crlf" && cp "$RG_B/manifest.crlf" "$RG/.githooks/.scaffold-manifest"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "a CRLF manifest still reports the missing check" 1 '^DID-NOT-RUN +secrets +\.githooks/lib/check-secrets is recorded'
+git -C "$RG" checkout --quiet -- .githooks/.scaffold-manifest; rm -f "$RG_B/manifest.crlf"
 git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
 
 cp "$RG/.githooks/lib/check-hygiene" "$RG_B/hygiene.keep"
@@ -180,6 +196,13 @@ rg_stub "$RG_OKBIN" gitleaks 1
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "a gitleaks finding is FAIL" 1 '^FAIL +gitleaks '
 rg_stub "$RG_OKBIN" gitleaks 0
+# An opt-in workflow the manifest recorded and that was deleted keeps its row.
+printf '0 0.0.0 .github/workflows/zizmor.yml\n' >>"$RG/.githooks/.scaffold-manifest"
+git -C "$RG" rm --quiet .github/workflows/zizmor.yml
+rg_commit "$RG" "ci: drop zizmor"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "a recorded opt-in workflow that was deleted is DID-NOT-RUN" 1 '^DID-NOT-RUN +zizmor +\.github/workflows/zizmor\.yml is recorded'
+git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
 
 printf 'env:\n  DIFF_COVER_FAIL_UNDER: "100"\n' >"$RG/.github/workflows/coverage.yml"
 rg_commit "$RG" "ci: coverage gate"
@@ -227,10 +250,18 @@ rg_commit "$RG" "ci: drop test-guard files"
 
 # --- a JS/TS/PHP project ----------------------------------------------------
 printf '{ "name": "x", "devDependencies": { "vitest": "1.0.0" } }\n' >"$RG/package.json"
-printf 'export const y = 1;\n' >"$RG/y.ts"
-rg_commit "$RG" "feat: package.json without eslint"
+printf 'export const y = 1;\n' >"$RG/y.ts"; printf '<?php echo 1;\n' >"$RG/x.php"; printf '{}\n' >"$RG/composer.json"
+rg_commit "$RG" "feat: package.json without eslint, composer.json without phpcs"
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "a package.json that does not declare eslint is N/A for eslint" 1 '^N/A +eslint +no eslint config, and eslint is not declared'
+rg_expect "eslint and phpcs neither declared nor installed are N/A" 1 '^N/A +eslint +no eslint config, and eslint is neither declared nor installed' '^N/A +phpcs '
+# Installed but not declared by name (a transitive install): both still run.
+RG_ESBIN=$(mktemp -d); cp "$RG_OKBIN"/* "$RG_ESBIN/"
+rg_stub "$RG_ESBIN" node 0; rg_stub "$RG_ESBIN" php 0; rg_stub "$RG_ESBIN" npx 1
+rg_stub "$RG/vendor/bin" phpcs 1
+rg_run "$RG" "$RG_ESBIN" --base base
+rg_expect "an installed eslint that is not declared still runs and can fail" 1 '^FAIL +eslint +exit 1'
+rg_expect "an installed vendor/bin/phpcs that is not declared still runs and can fail" 1 '^FAIL +phpcs +exit 1'
+rm -rf "$RG/vendor" "$RG_ESBIN"
 printf '{ "name": "x", "devDependencies": { "vitest": "1.0.0", "eslint": "9.0.0" } }\n' >"$RG/package.json"
 printf '{}\n' >"$RG/.prettierrc"; printf '{}\n' >"$RG/tsconfig.json"
 printf '{ "require-dev": { "squizlabs/php_codesniffer": "*" } }\n' >"$RG/composer.json"
