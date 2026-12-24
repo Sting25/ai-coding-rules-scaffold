@@ -52,7 +52,7 @@ rg_commit() { git -C "$1" add -A && git -C "$1" commit --quiet -m "$2" >/dev/nul
 
 if [ "$RG_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no stage can be forced to DID-NOT-RUN"
-  SKIP=$((SKIP + 43))
+  SKIP=$((SKIP + 55))
 else
 
 # --- a Python project: guardrails, ruff, pytest, clean-tree -----------------
@@ -101,8 +101,15 @@ rg_expect "pytest collecting nothing with test files present is FAIL" 1 '^FAIL +
 
 printf 'leak\n' >"$RG/leak.txt"
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "a dirty tree makes clean-tree DID-NOT-RUN, with a note" 1 '^DID-NOT-RUN +clean-tree +the tree had uncommitted changes' '^note: the tree has unstaged or untracked files'
+rg_expect "an untracked file makes the committed stage DID-NOT-RUN and names it" 1 '^DID-NOT-RUN +committed +uncommitted paths' 'leak.txt'
+rg_expect "clean-tree cannot be judged on an uncommitted tree" 1 '^DID-NOT-RUN +clean-tree +needs a committed tree'
 rm -f "$RG/leak.txt"
+printf '\n' >>"$RG/a.py"; git -C "$RG" add a.py
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "a staged but uncommitted change is DID-NOT-RUN at committed" 1 '^DID-NOT-RUN +committed '
+git -C "$RG" reset --quiet --hard HEAD
+rg_run "$RG" "$RG_OKBIN" --base HEAD
+rg_expect "a base equal to HEAD passes on the whole-tree stages and says nothing changed" 0 '^note: no files differ from HEAD' '^PASS +secrets +checked='
 
 rg_stub "$RG_OKBIN" pytest 0 'echo leaked >left-behind.txt'
 rg_run "$RG" "$RG_OKBIN" --base base
@@ -111,10 +118,17 @@ rm -f "$RG/left-behind.txt"
 rg_stub "$RG_OKBIN" pytest 0
 
 # --- weakened guardrails: the evasions an agent can reach --------------------
-chmod -x "$RG/.githooks/lib/check-size"
+for rg_c in secrets filenames patterns large-files size hygiene; do
+  chmod -x "$RG/.githooks/lib/check-$rg_c"
+  rg_run "$RG" "$RG_OKBIN" --base base
+  rg_expect "check-$rg_c with its executable bit removed is DID-NOT-RUN" 1 "^DID-NOT-RUN +$rg_c +\\.githooks/lib/check-$rg_c is not executable"
+  chmod +x "$RG/.githooks/lib/check-$rg_c"
+done
+git -C "$RG" rm --quiet .githooks/lib/check-secrets
+rg_commit "$RG" "chore: drop a scanner"
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "a check with its executable bit removed is DID-NOT-RUN" 1 '^DID-NOT-RUN +size +\.githooks/lib/check-size is not executable'
-chmod +x "$RG/.githooks/lib/check-size"
+rg_expect "a committed deletion of a recorded check is DID-NOT-RUN, not a quieter table" 1 '^DID-NOT-RUN +secrets +\.githooks/lib/check-secrets is recorded in \.githooks/\.scaffold-manifest and is now missing'
+git -C "$RG" revert --quiet --no-edit HEAD >/dev/null 2>&1
 
 cp "$RG/.githooks/lib/check-hygiene" "$RG_B/hygiene.keep"
 printf '#!/bin/sh\nexit 0\n' >"$RG/.githooks/lib/check-hygiene"
@@ -133,8 +147,8 @@ rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "a check that reports skipped is DID-NOT-RUN with its reason" 1 '^DID-NOT-RUN +hygiene +stub: could not run'
 rg_skip_stub "disabled: stub reason"
 rg_run "$RG" "$RG_OKBIN" --base base
-# Exit 1 here is clean-tree alone: editing the tracked check dirtied the tree.
-rg_expect "a recorded disabled: skip is DISABLED and is not counted as a failure" 1 '^DISABLED +hygiene +disabled: stub reason' '0 failed, 1 did not run'
+# Exit 1 here is committed and clean-tree alone: editing the tracked check dirtied the tree.
+rg_expect "a recorded disabled: skip is DISABLED and is not counted as a failure" 1 '^DISABLED +hygiene +disabled: stub reason' '0 failed, 2 did not run'
 cp "$RG_B/hygiene.keep" "$RG/.githooks/lib/check-hygiene"; rm -f "$RG_B/hygiene.keep" "$RG/.githooks/lib/.stub-reason"
 
 printf '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n' >"$RG/conflict.py"
@@ -182,10 +196,12 @@ rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "coverage gate without diff-cover is DID-NOT-RUN" 1 '^DID-NOT-RUN +patch-coverage +diff-cover is not installed'
 rg_stub "$RG_OKBIN" diff-cover 1
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "patch coverage below the workflow's threshold is FAIL" 1 '^FAIL +patch-coverage \(>= 100%\) '
+rg_expect "patch coverage below the workflow's threshold is FAIL" 1 '^FAIL +patch-coverage +diff-cover exit 1 \(threshold 100%\)'
 rg_stub "$RG_OKBIN" diff-cover 0
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "patch coverage at the threshold passes" 0 '^PASS +patch-coverage \(>= 100%\) '
+# diff-cover is half of coverage.yml; its other half (unmeasured changed files)
+# has no local form yet, so a green diff-cover must not read as a pass.
+rg_expect "a passing diff-cover alone is DID-NOT-RUN, never PASS" 1 '^DID-NOT-RUN +patch-coverage +diff-cover passed at 100%, but' '0 failed, 1 did not run'
 rm -f "$RG/.github/workflows/coverage.yml"; rg_stub "$RG_OKBIN" pytest 0
 rg_commit "$RG" "ci: drop coverage gate"
 
@@ -201,25 +217,42 @@ rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "red-green exit 1 is FAIL; a mutation run declined for size is DID-NOT-RUN" 1 '^FAIL +red-green +exit 1' '^DID-NOT-RUN +mutation-diff +declined'
 rg_stub "$RG_OKBIN" python3 0
 rg_run "$RG" "$RG_OKBIN" --base base
-rg_expect "test-guard checks exiting 0 pass" 0 '^PASS +red-green ' '^PASS +mutation-diff '
+rg_expect "a test-guard check gutted to exit 0 is DID-NOT-RUN, not a pass" 1 '^DID-NOT-RUN +red-green +exit 0 but no gate-status line' '^DID-NOT-RUN +mutation-diff +exit 0 but no gate-status line'
+# shellcheck disable=SC2016  # the stub expands $PWD when it runs, not here
+rg_stub "$RG_OKBIN" python3 0 '"$PWD/.githooks/lib/gate-status" guard ran 1 ""'
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "test-guard checks that report through gate-status pass" 0 '^PASS +red-green +checked=1' '^PASS +mutation-diff +checked=1'
 rm -f "$RG_OKBIN/python3" "$RG/.githooks/lib/check-red-green" "$RG/.githooks/lib/check-mutation-diff"
 rg_commit "$RG" "ci: drop test-guard files"
 
 # --- a JS/TS/PHP project ----------------------------------------------------
 printf '{ "name": "x", "devDependencies": { "vitest": "1.0.0" } }\n' >"$RG/package.json"
-printf '{}\n' >"$RG/.prettierrc"; printf '{}\n' >"$RG/tsconfig.json"; printf '{}\n' >"$RG/composer.json"
+printf 'export const y = 1;\n' >"$RG/y.ts"
+rg_commit "$RG" "feat: package.json without eslint"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "a package.json that does not declare eslint is N/A for eslint" 1 '^N/A +eslint +no eslint config, and eslint is not declared'
+printf '{ "name": "x", "devDependencies": { "vitest": "1.0.0", "eslint": "9.0.0" } }\n' >"$RG/package.json"
+printf '{}\n' >"$RG/.prettierrc"; printf '{}\n' >"$RG/tsconfig.json"
+printf '{ "require-dev": { "squizlabs/php_codesniffer": "*" } }\n' >"$RG/composer.json"
+: >"$RG/.githooks/lib/check-red-green-ts"; : >"$RG/.githooks/lib/check-mutation-diff-ts"
 printf 'export const x = 1;\n' >"$RG/x.ts"; printf '<?php echo 1;\n' >"$RG/x.php"
 rg_commit "$RG" "feat: js and php"
 rg_run "$RG" "$RG_OKBIN" --base base
 rg_expect "eslint, prettier, tsc and vitest without node are each DID-NOT-RUN" 1 \
   '^DID-NOT-RUN +eslint ' '^DID-NOT-RUN +prettier ' '^DID-NOT-RUN +tsc ' '^DID-NOT-RUN +vitest '
 rg_expect "php and phpcs off PATH are each DID-NOT-RUN" 1 '^DID-NOT-RUN +php +php is not installed' '^DID-NOT-RUN +phpcs '
+rg_expect "the TypeScript test-guard checks without node are each DID-NOT-RUN" 1 '^DID-NOT-RUN +red-green-ts +node is not installed' '^DID-NOT-RUN +mutation-diff-ts +node is not installed'
 RG_JSBIN=$(mktemp -d)
 cp "$RG_OKBIN"/* "$RG_JSBIN/"
-for t in node npx php phpcs; do rg_stub "$RG_JSBIN" "$t" 0; done
+for t in npx php phpcs; do rg_stub "$RG_JSBIN" "$t" 0; done
+# node answers "resolvable" for the tool probes and reports through
+# gate-status when it is handed one of the test-guard checks.
+# shellcheck disable=SC2016  # the stub expands $1 and $PWD when it runs
+rg_stub "$RG_JSBIN" node 0 'case "$1" in *check-*) "$PWD/.githooks/lib/gate-status" guard ran 1 "" ;; esac'
 rg_run "$RG" "$RG_JSBIN" --base base
 rg_expect "with the JS and PHP tools present every stage passes" 0 \
-  '^PASS +eslint ' '^PASS +prettier ' '^PASS +tsc ' '^PASS +vitest ' '^PASS +php ' '^PASS +phpcs ' '^run-gates: PASS \('
+  '^PASS +eslint ' '^PASS +prettier ' '^PASS +tsc ' '^PASS +vitest ' '^PASS +php ' '^PASS +phpcs ' \
+  '^PASS +red-green-ts ' '^PASS +mutation-diff-ts ' '^run-gates: PASS \('
 printf '[rules.tsc]\ndisabled = true\nreason = "case 67"\nby = "test"\n' >>"$RG/.scaffold.toml"
 rg_commit "$RG" "chore: disable tsc"
 rg_run "$RG" "$RG_JSBIN" --base base
@@ -241,9 +274,9 @@ rg_run "$RG_NOGIT" "$RG_OKBIN"
 rg_expect "outside a git repository is exit 2" 2 'not inside a git repository'
 fixture_repo RG_EMPTY; mkdir -p "$RG_EMPTY/.githooks/lib"
 cp "$RG/.githooks/lib/run-gates" "$RG_EMPTY/.githooks/lib/run-gates"
-git -C "$RG_EMPTY" commit --quiet --allow-empty -m "init"
+git -C "$RG_EMPTY" add -A; git -C "$RG_EMPTY" commit --quiet -m "init"
 rg_run "$RG_EMPTY" -
-rg_expect "a run in which no stage ran fails and says so" 1 'no stage ran, so nothing was checked'
+rg_expect "a run in which no stage checked anything fails and says so" 1 'no stage checked anything'
 
 # --- the doctor notices when the command itself is removed ------------------
 ( cd "$RG" && "$SCAFFOLD_DIR/scaffold-doctor.sh" ) >"$HOOK_OUT" 2>&1 || true

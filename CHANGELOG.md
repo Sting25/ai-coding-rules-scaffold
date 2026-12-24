@@ -18,6 +18,10 @@ versioning follows [SemVer](https://semver.org/).
   its executable bit removed and a check that exits 0 without reporting what
   it evaluated are all `DID-NOT-RUN`. Quality stages look at the files changed
   against the base branch (`--base <ref>`), `--all` at every tracked file.
+  The verdict covers committed work: anything staged, modified or untracked is
+  `DID-NOT-RUN` at the `committed` stage. A check the install manifest recorded
+  and that is now missing is `DID-NOT-RUN` too. With `--coverage-gate`, the
+  `patch-coverage` stage can fail but cannot pass outside CI yet (#290).
   `AGENTS.md` now names this one command in place of four.
 
 - **`check-clean-tree`: CI fails when the test suite leaves files behind

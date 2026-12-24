@@ -31,10 +31,16 @@
 # log only separates "ran" from "skipped" and "said nothing". It runs WITHOUT
 # SCAFFOLD_GATE_STRICT so a skipped gate can be told apart from a failed one.
 #
-# The guardrail scanners read the git INDEX (`git show ":0:<path>"`), exactly as
-# the hook does, so an unstaged or untracked file is not scanned by them. When
-# such files exist a note says so. With anything uncommitted the clean-tree
-# stage reports DID-NOT-RUN: "the tests left nothing behind" cannot be judged.
+# The verdict covers COMMITTED work. The scanners read the git index, the
+# linters and tests read the working tree, and the two only agree when
+# everything is committed, so the first stage (`committed`) is DID-NOT-RUN when
+# anything is staged, modified or untracked (lib/check-clean-tree decides, with
+# its exclusions for caches). The other stages still run and report.
+#
+# A check-* file the install manifest recorded and that is now missing is
+# DID-NOT-RUN, never silently absent. A stage that found nothing in scope is
+# shown as PASS but does not count as "something was checked": when no stage
+# checked anything the command fails.
 #
 # js_tool_installed and prettier_config_present are the pre-commit hook's own
 # predicates, kept identical on purpose (tests/cases/67 diffs the two copies).
@@ -65,20 +71,25 @@ trap 'rm -rf "$TMPD"' EXIT
 
 # --- results ----------------------------------------------------------------
 R_VERDICT=(); R_NAME=(); R_DETAIL=()
-N_PASS=0; N_FAIL=0; N_DNR=0; N_OTHER=0
+N_PASS=0; N_FAIL=0; N_DNR=0; N_OTHER=0; N_CHECKED=0
 # record <verdict> <stage> <detail> [output-file]
+# PASS0 is a pass that had nothing in scope: printed as PASS, not counted in
+# N_CHECKED, so a run made only of them cannot exit 0.
 record() {
-  R_VERDICT+=("$1"); R_NAME+=("$2"); R_DETAIL+=("${3:-}")
-  case $1 in
+  local v=$1
+  [ "$v" != PASS0 ] || v=PASS
+  R_VERDICT+=("$v"); R_NAME+=("$2"); R_DETAIL+=("${3:-}")
+  [ "$1" != PASS ] || N_CHECKED=$((N_CHECKED + 1))
+  case $v in
     PASS) N_PASS=$((N_PASS + 1)) ;;
     FAIL) N_FAIL=$((N_FAIL + 1)) ;;
     DID-NOT-RUN) N_DNR=$((N_DNR + 1)) ;;
     *) N_OTHER=$((N_OTHER + 1)) ;;
   esac
   local show=$VERBOSE
-  case $1 in FAIL|DID-NOT-RUN) show=1 ;; esac
+  case $v in FAIL|DID-NOT-RUN) show=1 ;; esac
   if [ "$show" -eq 1 ] && [ -n "${4:-}" ] && [ -s "$4" ]; then
-    echo "---- $2: $1 ----"
+    echo "---- $2: $v ----"
     cat "$4"
     echo
   fi
@@ -107,7 +118,7 @@ classify() {
   elif [ -n "$skip" ]; then
     record DID-NOT-RUN "$name" "$skip" "$out"
   elif [ -n "$ran" ]; then
-    if [ "$ran" -eq 0 ]; then record PASS "$name" "nothing in scope to check" "$out"
+    if [ "$ran" -eq 0 ]; then record PASS0 "$name" "nothing in scope to check" "$out"
     else record PASS "$name" "checked=$ran" "$out"; fi
   elif [ -n "$dis" ]; then
     record DISABLED "$name" "$dis" "$out"
@@ -144,16 +155,23 @@ ALL_LIST="$TMPD/all.nul"; SCOPE_LIST="$TMPD/scope.nul"
 git -c core.quotepath=off ls-files -z >"$ALL_LIST"
 if [ "$ALL" -eq 1 ]; then
   cp "$ALL_LIST" "$SCOPE_LIST"; SCOPE_DESC="every tracked file (--all)"
-elif [ -n "$MB" ] && git -c core.quotepath=off diff -z --name-only --diff-filter=d "$MB" >"$SCOPE_LIST" 2>/dev/null; then
+elif [ -n "$MB" ] && git -c core.quotepath=off diff --cached -z --name-only --diff-filter=d "$MB" >"$SCOPE_LIST" 2>/dev/null; then
   SCOPE_DESC="files changed against $BASE (merge base $(git rev-parse --short "$MB"))"
 else
   cp "$ALL_LIST" "$SCOPE_LIST"; MB=""; SCOPE_DESC="every tracked file (no base branch found; pass --base <ref>)"
 fi
 # DIRTY: anything uncommitted (what clean-tree judges). UNSCANNED: unstaged or
 # untracked paths, which the index-reading scanners cannot see.
-DIRTY=0; UNSCANNED=0
-[ -z "$(git status --porcelain 2>/dev/null | head -n 1)" ] || DIRTY=1
-[ -z "$(git status --porcelain 2>/dev/null | grep -E '^(.[^ ]|\?\?)' | head -n 1)" ] || UNSCANNED=1
+# DIRTY: anything staged, modified or untracked. lib/check-clean-tree decides
+# when it is installed (it ignores caches such as __pycache__ and honours
+# .scaffold.toml [rules.clean-tree]); without it, plain `git status` does.
+DIRTY=0; DIRTY_OUT="$TMPD/dirty.out"
+if [ -x "$LIB/check-clean-tree" ]; then
+  SCAFFOLD_GATE_LOG=/dev/null "$LIB/check-clean-tree" >"$DIRTY_OUT" 2>&1 </dev/null || DIRTY=1
+else
+  git status --porcelain >"$DIRTY_OUT" 2>/dev/null
+  [ ! -s "$DIRTY_OUT" ] || DIRTY=1
+fi
 
 SC_ALL=(); SC_PY=(); SC_JS=(); SC_PHP=()
 while IFS= read -r -d '' f; do
@@ -167,6 +185,12 @@ while IFS= read -r -d '' f; do
 done <"$SCOPE_LIST"
 
 echo "run-gates: scope is $SCOPE_DESC"
+
+if [ "$DIRTY" -eq 1 ]; then
+  record DID-NOT-RUN committed "uncommitted paths: the verdict covers committed work only. Commit, then re-run" "$DIRTY_OUT"
+else
+  record PASS0 committed "nothing staged, modified or untracked"
+fi
 
 # --- predicates shared with the pre-commit hook -----------------------------
 js_tool_installed() {
@@ -231,6 +255,16 @@ for check in "$LIB"/check-*; do
     *) run_stage "${cname#check-}" 1 "$SCOPE_LIST" "$check" ;;
   esac
 done
+# A check the installer recorded and that is gone must not vanish from the
+# table: the loop above only sees files that are still on disk.
+if [ -f .githooks/.scaffold-manifest ]; then
+  while IFS= read -r mpath; do
+    [ -n "$mpath" ] && [ ! -e "$mpath" ] || continue
+    record DID-NOT-RUN "${mpath##*/check-}" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh)"
+  done <<EOF_MANIFEST
+$(awk '$3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ { print $3 }' .githooks/.scaffold-manifest)
+EOF_MANIFEST
+fi
 if [ -d .githooks/local.d ]; then
   for lc in .githooks/local.d/*; do
     if [ ! -f "$lc" ] || [ ! -x "$lc" ]; then continue; fi
@@ -249,7 +283,7 @@ if [ -f "$LIB/check-gitleaks" ] || [ -f "$WF/gitleaks.yml" ]; then
       else gitleaks git --redact --no-banner || GL_RC=$?; fi
       gitleaks git --pre-commit --staged --redact --no-banner || GL_RC=$?
     } >"$GL_OUT" 2>&1
-    if [ "$GL_RC" -eq 0 ]; then record PASS gitleaks "commits in scope and the staged changes" "$GL_OUT"
+    if [ "$GL_RC" -eq 0 ]; then record PASS gitleaks "exit 0 (commits in scope, plus anything staged)" "$GL_OUT"
     else record FAIL gitleaks "exit $GL_RC" "$GL_OUT"; fi
   fi
 fi
@@ -270,18 +304,23 @@ else
   record N/A ruff "no ruff.toml or pyproject.toml"
 fi
 
-if [ -f eslint.config.js ] || [ -f package.json ]; then
+# Applies when the project has an eslint config or declares eslint; a
+# package.json kept for other tooling is not an eslint project.
+if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
+   || { [ -f package.json ] && grep -q '"eslint' package.json; }; then
   if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"
   elif js_tool_installed eslint; then run_tool eslint npx --no-install eslint -- "${SC_JS[@]}"
   else record DID-NOT-RUN eslint "eslint is not installed in this project's node_modules (npm install)"; fi
 else
-  record N/A eslint "no eslint.config.js or package.json"
+  record N/A eslint "no eslint config, and eslint is not declared in package.json"
 fi
 
 if prettier_config_present; then
   if [ ${#SC_ALL[@]} -eq 0 ]; then record N/A prettier "no files in scope"
   elif js_tool_installed prettier; then run_tool prettier npx --no-install prettier --check --ignore-unknown -- "${SC_ALL[@]}"
   else record DID-NOT-RUN prettier "prettier is not installed in this project's node_modules (npm install)"; fi
+elif [ -f package.json ] && ! command -v node >/dev/null 2>&1 && grep -q '"prettier"' package.json; then
+  record DID-NOT-RUN prettier "node is not installed, so package.json's prettier setting cannot be read"
 else
   record N/A prettier "no prettier config"
 fi
@@ -303,7 +342,7 @@ if [ ${#SC_PHP[@]} -gt 0 ]; then
   else
     record DID-NOT-RUN php "php is not installed"
   fi
-  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || [ -f composer.json ]; then
+  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || { [ -f composer.json ] && grep -q 'php_codesniffer' composer.json; }; then
     if [ -x vendor/bin/phpcs ]; then run_tool phpcs ./vendor/bin/phpcs -- "${SC_PHP[@]}"
     elif command -v phpcs >/dev/null 2>&1; then run_tool phpcs phpcs -- "${SC_PHP[@]}"
     else record DID-NOT-RUN phpcs "phpcs is not installed (looked in vendor/bin and PATH)"; fi
@@ -318,16 +357,18 @@ if python_project; then
   if py_tool pytest; then
     PT_ARGS=()
     if [ "$COVERAGE" -eq 1 ]; then
-      if "${PY_TOOL_CMD[@]}" --help 2>/dev/null | grep -q -- '--cov-report'; then
-        PT_ARGS=(--cov "--cov-report=xml:$TMPD/coverage.xml")
-      else
-        COV_MISSING="pytest-cov is not installed (pip install pytest-cov)"
-      fi
+      # Captured, not piped into `grep -q`: under pipefail grep closing the
+      # pipe early makes a real pytest exit non-zero and the probe read false.
+      PT_HELP=$("${PY_TOOL_CMD[@]}" --help 2>/dev/null </dev/null || true)
+      case $PT_HELP in
+        *--cov-report*) PT_ARGS=(--cov "--cov-report=xml:$TMPD/coverage.xml") ;;
+        *) COV_MISSING="pytest-cov is not installed (pip install pytest-cov)" ;;
+      esac
     fi
     PT_OUT="$TMPD/pytest.out"; PT_RC=0; TESTS_RAN=1
     "${PY_TOOL_CMD[@]}" ${PT_ARGS[@]+"${PT_ARGS[@]}"} >"$PT_OUT" 2>&1 </dev/null || PT_RC=$?
     PT_N=$(count_tracked '(^|/)(test_[^/]*\.py|[^/]*_test\.py|tests?/.*\.py)$')
-    if [ "$PT_RC" -eq 5 ] && [ "$PT_N" -eq 0 ]; then record PASS pytest "no test files in the tree" "$PT_OUT"
+    if [ "$PT_RC" -eq 5 ] && [ "$PT_N" -eq 0 ]; then record PASS0 pytest "no test files in the tree" "$PT_OUT"
     elif [ "$PT_RC" -eq 5 ]; then record FAIL pytest "$PT_N test file(s) present but pytest collected 0 tests" "$PT_OUT"
     elif [ "$PT_RC" -ne 0 ]; then record FAIL pytest "exit $PT_RC" "$PT_OUT"
     else record PASS pytest "exit 0" "$PT_OUT"; fi
@@ -363,7 +404,7 @@ fi
 
 if [ "$TESTS_RAN" -eq 1 ] && [ -f "$LIB/check-clean-tree" ]; then
   if [ "$DIRTY" -eq 1 ]; then
-    record DID-NOT-RUN clean-tree "the tree had uncommitted changes before the tests ran; commit or stash them, then re-run"
+    record DID-NOT-RUN clean-tree "needs a committed tree before the tests run (see the committed stage)"
   elif [ ! -x "$LIB/check-clean-tree" ]; then
     record DID-NOT-RUN clean-tree ".githooks/lib/check-clean-tree is not executable"
   else
@@ -377,7 +418,14 @@ if [ "$COVERAGE" -eq 1 ]; then
   elif [ -z "$MB" ]; then record DID-NOT-RUN patch-coverage "no base branch to compare against (pass --base <ref>)"
   elif [ -z "$COV_MIN" ]; then record DID-NOT-RUN patch-coverage "DIFF_COVER_FAIL_UNDER not found in $WF/coverage.yml"
   elif [ ${#COV_REPORTS[@]} -eq 0 ]; then record DID-NOT-RUN patch-coverage "no coverage report was produced by the test stages"
-  elif py_tool diff-cover; then run_tool "patch-coverage (>= ${COV_MIN}%)" "${PY_TOOL_CMD[@]}" "${COV_REPORTS[@]}" --compare-branch "$BASE" --fail-under "$COV_MIN"
+  elif py_tool diff-cover; then
+    # coverage.yml has two halves: diff-cover, then a step that FAILS on changed
+    # source files no report measured. Only the first half exists outside the
+    # workflow, so diff-cover can fail this stage but cannot pass it (#290).
+    DC_OUT="$TMPD/diffcover.out"; DC_RC=0
+    "${PY_TOOL_CMD[@]}" "${COV_REPORTS[@]}" --compare-branch "$BASE" --fail-under "$COV_MIN" >"$DC_OUT" 2>&1 </dev/null || DC_RC=$?
+    if [ "$DC_RC" -ne 0 ]; then record FAIL "patch-coverage" "diff-cover exit $DC_RC (threshold ${COV_MIN}%)" "$DC_OUT"
+    else record DID-NOT-RUN "patch-coverage" "diff-cover passed at ${COV_MIN}%, but coverage.yml's unmeasured-file check only runs in CI, so this stage cannot pass here yet" "$DC_OUT"; fi
   else record DID-NOT-RUN patch-coverage "diff-cover is not installed (pip install diff-cover)"; fi
 fi
 
@@ -396,7 +444,7 @@ guard_stage() {
   case "$rc:$name" in
     2:*) record DID-NOT-RUN "$name" "exit 2: the check could not evaluate this change" "$out" ;;
     1:mutation-diff*) record DID-NOT-RUN "$name" "declined: more mutants than --max-mutants (split the change, or raise the limit)" "$out" ;;
-    *) classify "$name" 0 "$rc" "$log" "$out" ;;
+    *) classify "$name" 1 "$rc" "$log" "$out" ;;  # the real checks end exit 0 through gate-status
   esac
 }
 PYP=0; python_project && PYP=1
@@ -419,14 +467,16 @@ while [ "$i" -lt "${#R_NAME[@]}" ]; do
   i=$((i + 1))
 done
 echo
-[ "$UNSCANNED" -eq 0 ] || echo "note: the tree has unstaged or untracked files. The guardrail scanners read the git index, so those files were not scanned by them."
+if [ "$ALL" -eq 0 ] && [ -n "$MB" ] && [ ! -s "$SCOPE_LIST" ]; then
+  echo "note: no files differ from $BASE, so the changed-file stages had nothing to check. Use --all, or --base <ref>."
+fi
 SUMMARY="$N_PASS passed, $N_FAIL failed, $N_DNR did not run, $N_OTHER not applicable, disabled or CI-only"
 if [ "$N_FAIL" -gt 0 ] || [ "$N_DNR" -gt 0 ]; then
   echo "run-gates: FAIL ($SUMMARY)"
   exit 1
 fi
-if [ "$N_PASS" -eq 0 ]; then
-  echo "run-gates: FAIL (no stage ran, so nothing was checked; $SUMMARY)"
+if [ "$N_CHECKED" -eq 0 ]; then
+  echo "run-gates: FAIL (no stage checked anything; $SUMMARY)"
   exit 1
 fi
 echo "run-gates: PASS ($SUMMARY)"

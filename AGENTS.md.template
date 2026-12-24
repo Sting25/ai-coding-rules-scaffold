@@ -8,7 +8,7 @@ Rules about the code: [`coding-rules.md`](./coding-rules.md), `ruff.toml`, `esli
 
 ## Checks
 
-One command runs every installed gate: the hook's scanners, the linters, the type check, the tests and each opt-in gate. CI runs the same checks. Commit or stage first; the scanners read the index, not the working tree.
+One command runs every installed gate: the hook's scanners, the linters, the type check, the tests and each opt-in gate. CI runs the same checks. Commit first: the verdict covers committed work, and an uncommitted tree is `DID-NOT-RUN`.
 
 ```sh
 .githooks/lib/run-gates            # files changed against the base branch (--base <ref> to name it)
