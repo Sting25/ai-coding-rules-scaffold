@@ -13,6 +13,10 @@
 # bash 3.2-safe: no mapfile, no associative arrays.
 set -uo pipefail
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+# A clone given to --from can declare a promisor remote and delete an object:
+# git would then fetch it with a program that clone's config names. Replace
+# refs are a second way to be handed an object other than the one asked for.
+export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
 
 usage() {
   echo "usage: gate-result <branch-or-commit> [--base <ref>] [--setup '<command>'] [--keep] [--verbose]"
@@ -71,7 +75,8 @@ RESULT_SHA=""; RESULT_DESC=""; ALT=(); FROM_TOP=""
 if [ -n "$FROM" ]; then
   [ -d "$FROM" ] || die "--from $FROM is not a directory"
   FROM_TOP=$(git -C "$FROM" rev-parse --show-toplevel 2>/dev/null) || die "--from $FROM is not a git repository"
-  RESULT_SHA=$(git -C "$FROM_TOP" rev-parse --verify -q 'HEAD^{commit}') || die "--from $FROM has no commit"
+  # No ^{commit}: peeling reads the object, and older git ignores GIT_NO_LAZY_FETCH.
+  RESULT_SHA=$(git -C "$FROM_TOP" rev-parse --verify -q HEAD) || die "--from $FROM has no commit"
   RESULT_DESC="HEAD of $FROM_TOP"
 else
   RESULT_SHA=$(git -C "$SRC" rev-parse --verify -q "$REF^{commit}") || die "$REF is not a commit here (for another clone use --from <path>)"

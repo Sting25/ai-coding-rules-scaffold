@@ -50,7 +50,7 @@ gr_commit_index() { git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 63))
+  SKIP=$((SKIP + 64))
 else
 
 fixture_repo GR
@@ -297,6 +297,19 @@ mkdir -p "$GR_AGENT/w/.git/info"; echo '* filter=agent' >"$GR_AGENT/w/.git/info/
 gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
 if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_AGENT/ran-clean" ] && [ ! -e "$GR_AGENT/ran-fsmonitor" ]; then gr_ok "--from runs no program named in the agent clone's git config"
 else ls "$GR_AGENT" >>"$HOOK_OUT"; gr_bad "--from runs no program named in the agent clone's git config (exit $GR_RC)"; fi
+# A promisor remote in the clone's config, and the HEAD commit object deleted:
+# git would fetch it back with the program that config names. The operator's
+# repository already has this commit, so the honest outcome is an accept.
+git clone --quiet "$GR" "$GR_AGENT/p" && git -C "$GR_AGENT/p" checkout --quiet -b agent origin/good
+printf '#!/bin/sh\ntouch "%s/ran-promisor"\nexit 1\n' "$GR_AGENT" >"$GR_AGENT/prog"; chmod +x "$GR_AGENT/prog"
+git -C "$GR_AGENT/p" config core.repositoryFormatVersion 1
+git -C "$GR_AGENT/p" config extensions.partialClone origin
+git -C "$GR_AGENT/p" config remote.origin.promisor true
+git -C "$GR_AGENT/p" config remote.origin.uploadpack "$GR_AGENT/prog"
+gr_h=$(git -C "$GR_AGENT/p" rev-parse HEAD); rm -f "$GR_AGENT/p/.git/objects/${gr_h:0:2}/${gr_h:2}"
+gr_run "$GR" "$GR_OK" --from "$GR_AGENT/p" --base base
+if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_AGENT/ran-promisor" ]; then gr_ok "a promisor remote in the agent clone's config is not used to fetch a missing object"
+else ls "$GR_AGENT" >>"$HOOK_OUT"; gr_bad "a promisor remote in the agent clone's config is not used to fetch a missing object (exit $GR_RC)"; fi
 # The agent's object store is the agent's too. A loose object is planted under
 # the id of the base's .githooks/lib tree, listing a check-secrets that passes.
 gr_tab=$(printf '\t')
