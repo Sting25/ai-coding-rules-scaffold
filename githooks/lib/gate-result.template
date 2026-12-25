@@ -253,7 +253,9 @@ fi
 
 if [ -n "$SETUP" ]; then
   echo "gate-result: setup: $SETUP"
-  if ! ( cd "$COPY" && bash -c "$SETUP" ) </dev/null; then
+  # The two git switches are for this script's own git calls: a setup command
+  # or a test that makes a partial clone needs lazy fetching.
+  if ! ( cd "$COPY" && unset GIT_NO_LAZY_FETCH GIT_NO_REPLACE_OBJECTS && bash -c "$SETUP" ) </dev/null; then
     echo "gate-result: the setup command failed, so the gates were not run"
     REASONS+=("the setup command failed")
     verdict
@@ -265,7 +267,7 @@ if [ -n "$SETUP" ]; then
   fi
 fi
 RG_RC=0
-( cd "$COPY" && "$GUARD/.githooks/lib/run-gates" --base "$BASE_SHA" ${RG_ARGS[@]+"${RG_ARGS[@]}"} ) </dev/null || RG_RC=$?
+( cd "$COPY" && unset GIT_NO_LAZY_FETCH GIT_NO_REPLACE_OBJECTS && "$GUARD/.githooks/lib/run-gates" --base "$BASE_SHA" ${RG_ARGS[@]+"${RG_ARGS[@]}"} ) </dev/null || RG_RC=$?
 if [ "$RG_RC" -ne 0 ]; then REASONS+=("run-gates exit $RG_RC"); fi
 if ! guard_intact; then
   echo "gate-result: guard files were rewritten while the gates ran (above): the run proves nothing"

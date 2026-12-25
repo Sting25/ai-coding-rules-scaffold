@@ -50,7 +50,7 @@ gr_commit_index() { git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 64))
+  SKIP=$((SKIP + 65))
 else
 
 fixture_repo GR
@@ -334,6 +334,11 @@ else echo "run-gates: $gr_c1, gate-result: $gr_c2" >"$HOOK_OUT"; gr_bad "gate-re
 # --- --setup ----------------------------------------------------------------
 gr_run "$GR" "$GR_OK" good --base base --setup 'test -f a.py && test ! -e .git/hooks'
 gr_expect "--setup runs in the copy before the gates" 0 '^gate-result: setup: test -f a\.py' '^gate-result: ACCEPT '
+# shellcheck disable=SC2016  # expanded by the setup command and by the stub
+gr_unset='[ -z "${GIT_NO_LAZY_FETCH-}${GIT_NO_REPLACE_OBJECTS-}" ]'
+GR_ENV=$(mktemp -d); gr_stub "$GR_ENV" ruff 0; gr_stub "$GR_ENV" pytest 0 "$gr_unset || exit 1"
+gr_run "$GR" "$GR_ENV" good --base base --setup "$gr_unset"
+gr_expect "the git switches gate-result sets for itself do not reach --setup or the tests" 0 '^gate-result: ACCEPT '
 gr_run "$GR" "$GR_OK" good --base base --setup 'exit 3'
 gr_expect "a failing --setup rejects" 1 '^gate-result: REJECT [0-9a-f]{12} \(the setup command failed\)$'
 gr_lacks "and the gates are not run after a failed setup" '^run-gates:'
