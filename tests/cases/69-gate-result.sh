@@ -50,7 +50,7 @@ gr_commit_index() { git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 62))
+  SKIP=$((SKIP + 63))
 else
 
 fixture_repo GR
@@ -171,6 +171,16 @@ echo "work" >"$GR/v.txt"
 gr_commit "$GR" "feat: v"
 gr_run "$GR" "$GR_OK" vresult --base vbase
 gr_expect "a base that tracks a tool directory does not reject honest work" 0 '^PASS +guard ' '^gate-result: ACCEPT '
+# Tool directories are hashed raw, so git must write them raw: an eol rule on the base is not a difference.
+git -C "$GR" checkout --quiet -B crbase base
+mkdir -p "$GR/vendor/bin"; printf 'echo hi\n' >"$GR/vendor/bin/foo.bat"; echo '*.bat text eol=crlf' >"$GR/.gitattributes"; git -C "$GR" add -f vendor/bin/foo.bat
+gr_commit "$GR" "chore: vendor a batch file"
+git -C "$GR" checkout --quiet -B crresult crbase
+echo "work" >"$GR/w.txt"
+gr_commit "$GR" "feat: w"
+gr_run "$GR" "$GR_OK" crresult --base crbase
+gr_expect "a base tool file that git would convert on checkout does not reject honest work" 0 '^gate-result: ACCEPT '
+git -C "$GR" checkout --quiet -f base
 gr_cs=$(mktemp -d); : >"$gr_cs/probe"
 if [ -e "$gr_cs/PROBE" ]; then
   gr_branch casedir; mkdir -p "$GR/.VENV/bin"; printf '#!/bin/sh\necho "ruff 99.0.0"\nexit 0\n' >"$GR/.VENV/bin/ruff"; chmod +x "$GR/.VENV/bin/ruff"

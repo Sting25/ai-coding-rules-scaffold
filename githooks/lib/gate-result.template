@@ -194,7 +194,7 @@ mkdir -p "$COPY/.git/info"
 # -diff in the result would empty `git log -p` and `git diff`, which is how
 # gitleaks and the mutation checks read the change.
 { echo '* !diff'
-for g in "${GP[@]}"; do
+for g in "${DP[@]}"; do
   case $g in *[[:space:]\"\\]*) continue ;; esac
   printf '/%s -text !eol -ident -filter !working-tree-encoding\n/%s/** -text !eol -ident -filter !working-tree-encoding\n' "$g" "$g"
 done; } >"$COPY/.git/info/attributes"
