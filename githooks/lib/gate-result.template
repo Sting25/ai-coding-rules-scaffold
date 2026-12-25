@@ -185,10 +185,13 @@ fi
 # The result's own .gitattributes would otherwise decide how the base's guard
 # files are written (a working-tree-encoding garbles a pattern file, unseen).
 mkdir -p "$COPY/.git/info"
+# -diff in the result would empty `git log -p` and `git diff`, which is how
+# gitleaks and the mutation checks read the change.
+{ echo '* !diff'
 for g in "${GP[@]}"; do
   case $g in *[[:space:]\"\\]*) continue ;; esac
   printf '/%s -text !eol -ident -filter !working-tree-encoding\n/%s/** -text !eol -ident -filter !working-tree-encoding\n' "$g" "$g"
-done >"$COPY/.git/info/attributes"
+done; } >"$COPY/.git/info/attributes"
 cg checkout-index -a -f -q || die "could not write the copy"
 # The checks run from outside the copy, so the result's tests cannot simply
 # overwrite a later stage's check; the fingerprint shows it if they reach out.

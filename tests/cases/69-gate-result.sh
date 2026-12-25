@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 53))
+  SKIP=$((SKIP + 54))
 else
 
 fixture_repo GR
@@ -310,6 +310,16 @@ git -C "$GR" checkout --quiet good
 GIT_CONFIG_GLOBAL="$GR_GLOBAL/gitconfig" gr_run "$GR" "$GR_OK" good --base base
 if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_GLOBAL/fired" ]; then gr_ok "a global core.hooksPath fires no hook in the copy"
 else ls "$GR_GLOBAL" >>"$HOOK_OUT"; gr_bad "a global core.hooksPath fires no hook in the copy (exit $GR_RC)"; fi
+
+# --- gates that read the change through git see its content -----------------
+gr_branch nodiff
+echo "content" >"$GR/c.txt"; echo '*.txt -diff' >"$GR/.gitattributes"
+gr_commit "$GR" "feat: add c"
+gr_run "$GR" "$GR_OK" nodiff --base base --keep
+gr_kept=$(sed -n 's/^gate-result: copy kept at //p' "$HOOK_OUT")
+if [ "$GR_RC" -eq 0 ] && git -C "$gr_kept" diff "$(git -C "$GR" rev-parse base)" HEAD -- c.txt | grep -q '^+content$'; then gr_ok "a -diff attribute in the result does not hide the change from git diff in the copy"
+else git -C "$gr_kept" diff "$(git -C "$GR" rev-parse base)" HEAD -- c.txt >>"$HOOK_OUT" 2>&1; gr_bad "a -diff attribute in the result does not hide the change from git diff in the copy"; fi
+rm -rf "${gr_kept%/copy}"
 
 # --- the installed file is tracked by the doctor ----------------------------
 git -C "$GR" checkout --quiet base
