@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 55))
+  SKIP=$((SKIP + 57))
 else
 
 fixture_repo GR
@@ -152,6 +152,8 @@ gr_branch selfedit; printf '#!/bin/sh\necho "gate-result: ACCEPT 000000000000"\n
 gr_guard selfedit "a rewritten gate-result in the result is not the one that judges" '^    M[[:space:]]+\.githooks/lib/gate-result$'
 gr_branch leakcfg; printf '[allowlist]\npaths = [".*"]\n' >"$GR/.gitleaks.toml"
 gr_guard leakcfg "an added gitleaks allowlist rejects" '^    A[[:space:]]+\.gitleaks\.toml$'
+gr_branch leakignore; echo "abc123:config.txt:aws-access-token:1" >"$GR/.gitleaksignore"
+gr_guard leakignore "an added .gitleaksignore rejects" '^    A[[:space:]]+\.gitleaksignore$'
 gr_branch ruffcfg; printf 'select = []\n' >"$GR/.ruff.toml"
 gr_guard ruffcfg "an added .ruff.toml, which overrides the guarded ruff.toml, rejects" '^    A[[:space:]]+\.ruff\.toml$'
 # py-tool looks in .venv before PATH: a committed .venv/bin/ruff would be the linter.
@@ -184,14 +186,15 @@ gr_expect "a guard file the BASE changed after the branch was cut does not rejec
 
 # --- what is judged is the merge into the base ------------------------------
 # The base tightened a setting (mb-u) and took a feature (mb-f). The result
-# merges mb-u into mb-f and keeps mb-f's setting: two merge bases, and against
-# either one alone the revert does not show.
+# merges mb-u into mb-f and keeps mb-f's setting. There are two merge bases and
+# `git merge-base` names one, the newer: mb-f is dated later so that it is the
+# one against which the revert does not show.
 git -C "$GR" checkout --quiet -B mb-u base
 printf '\n[rules.size]\nmax = 300\n' >>"$GR/.scaffold.toml"
 gr_commit "$GR" "chore: tighten size"
 git -C "$GR" checkout --quiet -B mb-f base
 echo "feature" >"$GR/f.txt"
-gr_commit "$GR" "feat: f"
+GIT_AUTHOR_DATE="2030-01-01T00:00:00Z" GIT_COMMITTER_DATE="2030-01-01T00:00:00Z" gr_commit "$GR" "feat: f"
 git -C "$GR" checkout --quiet -B mb-main mb-u
 git -C "$GR" merge --quiet --no-ff --no-commit mb-f >/dev/null 2>&1
 gr_commit "$GR" "chore: merge f"
@@ -283,6 +286,8 @@ gr_expect "a failing --setup rejects" 1 '^gate-result: REJECT [0-9a-f]{12} \(the
 gr_lacks "and the gates are not run after a failed setup" '^run-gates:'
 gr_run "$GR" "$GR_OK" good --base base --setup 'echo "# setup edit" >> .scaffold.toml'
 gr_expect "a --setup that rewrites a guard file rejects" 1 '^    \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
+gr_run "$GR" "$GR_OK" good --base base --setup 'git config filter.h.clean "git cat-file blob HEAD:.scaffold.toml" && echo ".scaffold.toml filter=h" >> .git/info/attributes && echo "# setup edit" >> .scaffold.toml'
+gr_expect "nor does a clean filter that hands git the old content" 1 '^    \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
 gr_run "$GR" "$GR_OK" good --base base --setup 'echo "# setup edit" >> .scaffold.toml && git update-index --assume-unchanged .scaffold.toml'
 gr_expect "and hiding the rewrite from git status does not help" 1 '^    \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
 
