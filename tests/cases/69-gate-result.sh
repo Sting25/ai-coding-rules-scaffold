@@ -49,7 +49,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 57))
+  SKIP=$((SKIP + 58))
 else
 
 fixture_repo GR
@@ -149,6 +149,8 @@ gr_branch leakcfg; printf '[allowlist]\npaths = [".*"]\n' >"$GR/.gitleaks.toml"
 gr_guard leakcfg "an added gitleaks allowlist rejects" '^    A[[:space:]]+\.gitleaks\.toml$'
 gr_branch leakignore; echo "abc123:config.txt:aws-access-token:1" >"$GR/.gitleaksignore"
 gr_guard leakignore "an added .gitleaksignore rejects" '^    A[[:space:]]+\.gitleaksignore$'
+gr_branch zizcfg; mkdir -p "$GR/.github"; printf 'rules:\n  template-injection:\n    disable: true\n' >"$GR/.github/zizmor.yml"
+gr_guard zizcfg "an added zizmor config, which can switch its audits off, rejects" '^    A[[:space:]]+\.github/zizmor\.yml$'
 gr_branch ruffcfg; printf 'select = []\n' >"$GR/.ruff.toml"
 gr_guard ruffcfg "an added .ruff.toml, which overrides the guarded ruff.toml, rejects" '^    A[[:space:]]+\.ruff\.toml$'
 # py-tool looks in .venv before PATH: a committed .venv/bin/ruff would be the linter.
