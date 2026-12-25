@@ -155,6 +155,12 @@ elif [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/
   gap "lib/run-gates was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable" \
       "re-run install.sh to restore it"
 fi
+# gate-result (#286): an orchestrator that lost it is back to trusting the
+# agent's own tree.
+if [ ! -x .githooks/lib/gate-result ] && [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/gate-result\$" .githooks/.scaffold-manifest; then
+  gap "lib/gate-result was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable" \
+      "re-run install.sh to restore it"
+fi
 # lib/tool-detect holds the tests the hook sources; without it the hook refuses
 # every commit that reaches the linters. Held only where the hook sources it.
 if [ -f .githooks/pre-commit ] && grep -q 'tool-detect' .githooks/pre-commit && [ ! -r .githooks/lib/tool-detect ]; then
