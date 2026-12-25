@@ -257,7 +257,7 @@ doctor_tools() {
       mode=${mode##*$'\n'} ;;
     *)
       mode=""
-      if grep -qsiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' .scaffold.toml; then
+      if grep -qsiE "^[[:space:]]*([^#=:]*missing[-_]?tool[\"']?[[:space:]]*[=:]|gates[[:space:]]*=.*missing[-_]?tool)" .scaffold.toml; then
         gap ".scaffold.toml mentions missing-tool but lib/scaffold-config cannot read it: the hook refuses every commit" "re-run install.sh"
       fi ;;
   esac

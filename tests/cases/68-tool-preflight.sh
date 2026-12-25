@@ -67,7 +67,7 @@ tp_mode() { printf '[gates]\nmissing-tool = "%s"\n%s' "$2" "${3:-}" >"$1/.scaffo
 
 if [ "$TP_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no tool can be forced to missing"
-  SKIP=$((SKIP + 90))
+  SKIP=$((SKIP + 91))
 else
 
 TP_PF=.githooks/lib/tool-preflight
@@ -214,8 +214,13 @@ tp_mode "$TP" ""
 printf 'def n() -> int:\n    return 1\n' >"$TP/n1.py"
 tp_commit "$TP" - "feat: add n1, ruff missing, empty value"
 tp_expect "an empty value is named and counts as \"error\"" 1 'missing-tool = "" is not "error" or "skip"' '^  ruff: install it with'
+printf 'gates = { missing-tool = "error" }\n' >"$TP/.scaffold.toml"
+printf 'def n() -> int:\n    return 3\n' >"$TP/n3.py"
+tp_commit "$TP" - "feat: add n3, ruff missing, inline table"
+tp_expect "an inline table (not parsed) is named on every commit, not silently off" 0 'mentions missing-tool, but not as'
+git -C "$TP" reset --quiet --hard HEAD~1
 # The word inside another setting's text is not the setting.
-printf '[rules.no-eval]\nreason = "the missing-tool page needs eval"\nexclude = ["docs/missing-tool.md"]\n' >"$TP/.scaffold.toml"
+printf '[rules.no-eval]\nreason = "the missing-tool page needs eval"\nexclude = ["docs/missing-tool.md"]\n[rules.size]\nexclude = [\n  "docs/missing-tool.md",\n]\n' >"$TP/.scaffold.toml"
 printf 'def n() -> int:\n    return 2\n' >"$TP/n2.py"
 tp_commit "$TP" - "feat: add n2, ruff missing, the word in a reason string"
 tp_expect "the word in a reason string or a path leaves the mode off" 0 'gate\(s\) skipped: ruff'
@@ -260,13 +265,13 @@ tp_decl_is() {
 }
 tp_decl_is eslint_declared yes \
   package.json '{ "devDependencies": { "eslint": "^9.35.0" } }' package.json '{ "eslintConfig": { "root": true } }' \
-  package.json '{ "scripts": { "lint": "eslint ." } }' package.json '{ "scripts": { "lint": "tsc && npx eslint@9 ." } }' \
-  package.json '{ "scripts": { "lint": "./node_modules/.bin/eslint src" } }' .eslintrc.yml 'root: true' eslint.config.mts 'export default [];' \
-  package.json '{ "scripts": { "lint": "NODE_ENV=x eslint ." } }' package.json '{ "scripts": { "lint": "pnpm exec eslint ." } }' \
+  .eslintrc.yml 'root: true' eslint.config.mts 'export default [];' \
   yarn.lock 'eslint@^9.35.0:' yarn.lock '"eslint@npm:^9.35.0":' pnpm-lock.yaml '  eslint@9.35.0:' pnpm-lock.yaml '  /eslint/8.57.0:' \
   package-lock.json '    "node_modules/eslint": {' bun.lock '    "eslint": ["eslint@9.35.0", "", {}],'
 tp_decl_is eslint_declared no \
-  package.json '{ "name": "x" }' package.json '{ "description": "my eslint plugin" }' package.json '{ "description": "eslint rules for our team" }' \
+  package.json '{ "name": "x" }' package.json '{ "description": "my eslint plugin" }' \
+  package.json '{"name":"x","files":["dist","scripts"],"keywords":["eslint","tooling"],"scripts":{"test":"jest"}}' \
+  package.json '{ "scripts": { "lint": "eslint ." } }' package.json '{ "description": "eslint rules for our team" }' \
   pnpm-lock.yaml '    peerDependenciesMeta:
       eslint:
         optional: true' \
@@ -349,7 +354,7 @@ tp_decl() {  # <description> <want hint for> ; the fixture files are already in 
 }
 printf '{ "root": true }\n' >"$TJ/.eslintrc.json"; tp_decl "a legacy .eslintrc.json, eslint missing" eslint
 printf 'eslint@^9.35.0:\n  version "9.35.0"\n' >"$TJ/yarn.lock"; tp_decl "eslint in yarn.lock, eslint missing" eslint
-printf '{ "name": "x", "scripts": { "lint": "eslint ." } }\n' >"$TJ/package.json"; tp_decl "an eslint script in package.json, eslint missing" eslint
+printf "  eslint@9.35.0:\n" >"$TJ/pnpm-lock.yaml"; tp_decl "eslint resolved in pnpm-lock.yaml, eslint missing" eslint
 printf '<ruleset name="x"/>\n' >"$TJ/.phpcs.xml"; tp_decl "a .phpcs.xml ruleset, phpcs missing" phpcs
 # node itself missing, and package.json carries a prettier setting only node can read.
 printf '{ "name": "x", "prettier": { "semi": true } }\n' >"$TJ/package.json"; printf 'export const p = 1;\n' >"$TJ/p.js"

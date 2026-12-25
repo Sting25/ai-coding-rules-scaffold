@@ -219,8 +219,8 @@ if [ "${SCAFFOLD_GATE_STRICT:-}" != 1 ]; then
       case $MT_OUT in *$'\n'*) printf '%s\n' "${MT_OUT%$'\n'*}" >&2 ;; esac
       ;;
     *)
-      # a key or a table header, not the word inside some other value
-      if grep -qsiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' .scaffold.toml; then
+      # the word as a key, not inside some other setting's value
+      if grep -qsiE "^[[:space:]]*([^#=:]*missing[-_]?tool[\"']?[[:space:]]*[=:]|gates[[:space:]]*=.*missing[-_]?tool)" .scaffold.toml; then
         echo "error: .scaffold.toml mentions missing-tool but .githooks/lib/scaffold-config could not read it (missing, not executable, or broken); re-run install.sh" >&2
         exit 1
       fi

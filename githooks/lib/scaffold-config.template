@@ -388,9 +388,10 @@ case "$cmd" in
     [ -z "$unknown" ] || echo "scaffold-config: .scaffold.toml [gates] has an unknown key (${unknown//$'\n'/, }); the only key is missing-tool" >&2
     # Mentioned but not read ([Gates], [gate], a bare top-level key, a colon
     # for the equals sign): say so, since it switches nothing on.
-    # Only a key or a table header counts as a mention: the word inside a
-    # reason string or an exclude path is somebody's prose.
-    if [ "$mt_set" -eq 0 ] && grep -qiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' "$CONFIG" && [ -z "$unknown" ]; then
+    # Only the word as a KEY counts as a mention (or inside an inline
+    # `gates = { ... }` table, which this reader does not parse): the word in
+    # a reason string or an exclude path is somebody's prose.
+    if [ "$mt_set" -eq 0 ] && grep -qiE "^[[:space:]]*([^#=:]*missing[-_]?tool[\"']?[[:space:]]*[=:]|gates[[:space:]]*=.*missing[-_]?tool)" "$CONFIG" && [ -z "$unknown" ]; then
       echo "scaffold-config: .scaffold.toml mentions missing-tool, but not as  [gates]  missing-tool = \"error\"  so it has no effect" >&2
     fi
     # Case-insensitive by pattern, not through tr: the doctor also runs this
