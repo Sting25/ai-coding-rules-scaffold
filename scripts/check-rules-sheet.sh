@@ -6,10 +6,16 @@
 #   scripts/check-rules-sheet.sh --list     print "<fingerprint> <rule id>"
 #   scripts/check-rules-sheet.sh --update   record today's fingerprints
 #
+# It fails when the sheet is over a cap, has a line with no rule tag or a tag
+# it cannot read, cites a rule that is gone or retitled, when a rule's class
+# disagrees with the sheet, and when any text of the three documents differs
+# from the fingerprint recorded at the last review.
+#
 # scripts/rules-sheet.lock holds one line per full rule, and one per document
-# for the text outside its rules: "<class> <fingerprint> <rule id>", class being sheet (the sheet has a line for it), gate (a script
-# checks it) or omit (left out on purpose). --update is the statement "I read
-# the changed rule and the sheet still says the same": it never picks a class.
+# for the text outside its rules: "<class> <fingerprint> <rule id>", class
+# being sheet (the sheet has a line for it), gate (a script checks it) or omit
+# (left out on purpose). --update is the statement "I read the changed rule
+# and the sheet still says the same": it never picks a class.
 #
 # A fingerprint forces that re-read. It cannot prove the short wording means
 # what the long one does.
