@@ -98,6 +98,12 @@ use it"; the hook and `run-gates` source it, so it is required. `tool-preflight`
 lists each tool the installed gates need as `ok`, `missing` or `too-old`. A
 missing tool is skipped locally with a note unless `.scaffold.toml` sets
 `[gates] missing-tool = "error"` (entry 13), which blocks the commit instead.
+`gate-result` is for whoever accepts work from agents: run from a checkout the
+agent cannot write to, it judges a committed result, merged into the base
+branch on a clean copy, with the base's checks and settings, and rejects a
+result that changed a hook, a check or a setting the scaffold installed. It needs `.githooks/` and `.githooks/.scaffold-manifest`
+committed on the base branch. A pass is not proof that the agent's own tests
+are honest.
 
 **Prerequisites:** bash, git. No other tool.
 
@@ -111,7 +117,8 @@ cp "$SCAFFOLD/githooks/lib/refusal-log.template" .githooks/lib/refusal-log
 cp "$SCAFFOLD/githooks/lib/run-gates.template" .githooks/lib/run-gates
 cp "$SCAFFOLD/githooks/lib/tool-detect.template" .githooks/lib/tool-detect
 cp "$SCAFFOLD/githooks/lib/tool-preflight.template" .githooks/lib/tool-preflight
-chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates .githooks/lib/tool-detect .githooks/lib/tool-preflight
+cp "$SCAFFOLD/githooks/lib/gate-result.template" .githooks/lib/gate-result
+chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates .githooks/lib/tool-detect .githooks/lib/tool-preflight .githooks/lib/gate-result
 git config core.hooksPath .githooks
 ```
 

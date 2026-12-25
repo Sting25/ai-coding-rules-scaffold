@@ -252,6 +252,46 @@ Root-level `AGENTS.md` is reread on every turn, so its token cost is paid for ev
 
 For parallel agent sessions, use `git worktree add ../proj-feat-x -b feat-x` so each session has an isolated working tree on its own branch. Two agents in the same checkout will overwrite each other. If you add a hook that confines file access to the repo root, decide membership by `git -C <dir> rev-parse --path-format=absolute --git-common-dir` matching your own (after `realpath`), which admits linked worktrees; home-directory caches and deliberate symlinks outside the repo need an explicit allowlist, because a path-prefix compare blocks all three.
 
+### Codex, local models and other agents
+
+The Claude Code layer (`--claude`: the runtime hooks that stop a command before it runs) exists only for Claude Code. Everything else in the scaffold is plain git and CI, and applies to whatever wrote the change.
+
+| Layer                                   | Enforced for a non-Claude agent?                                                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.githooks/pre-commit` and `commit-msg` | Yes, when the agent commits through git in a clone where `core.hooksPath` is set. An agent can bypass them, or work in a clone where they were never wired up. |
+| CI workflows                            | Yes, once the work is pushed and a pull request is open.                                                                                                       |
+| `.githooks/lib/gate-result`             | Yes. You run it, not the agent.                                                                                                                                |
+| Claude Code runtime hooks               | No.                                                                                                                                                            |
+| `AGENTS.md` and the rule files          | Only as far as the agent reads and follows them.                                                                                                               |
+
+If you accept agent work on the strength of the gates, run `gate-result` yourself on each finished result, from a repository the agent cannot write to. That includes its object store: give each agent its own clone, not a linked worktree of the repository you judge from.
+
+```sh
+.githooks/lib/gate-result agent/task-17                      # a branch or commit in this repository
+.githooks/lib/gate-result --from /work/agent-3/repo          # the HEAD of the agent's own clone
+.githooks/lib/gate-result agent/task-17 --setup 'npm ci'     # install dependencies in the copy first
+```
+
+With no trusted checkout to hand, take the command from the base branch itself. Extract it to a file first: piped straight into bash, a mistyped ref runs an empty script, which exits 0.
+
+```sh
+f=$(mktemp) && git show origin/main:.githooks/lib/gate-result >"$f" && bash "$f" agent/task-17
+```
+
+It judges what would land: the result merged into the base branch, in a clean copy, with the base branch's hooks, checks and settings, run by the base's `run-gates`. It needs no configuration per agent, and git 2.38 or newer. Exit 0 is accept, 1 is reject, 2 means it could not judge (for example the base branch has no committed install). The last line is `gate-result: ACCEPT <commit>` or `gate-result: REJECT <commit> (<reasons>)`. A result is rejected when:
+
+- a gate failed, or did not run (a missing tool is not a pass);
+- it changes a guard file. The `guard` stage names each one. Guard files are every file recorded in the base branch's `.githooks/.scaffold-manifest` (hooks, checks, `.scaffold.toml`, lint configs, workflows, the rule files), all of `.githooks/`, plus `.ruff.toml`, `.gitleaks.toml`, `.gitleaksignore`, a zizmor config (`zizmor.yml` or `.yaml`, at the root or under `.github/`), and the directories the gates take tools from: `.venv/`, `venv/`, `node_modules/` and `vendor/bin/`. A guard change is its own reviewed change to the base branch;
+- it does not merge cleanly into the base, or merging it changes nothing;
+- it is not committed (`--from` with a dirty tree);
+- the `--setup` command failed, or a guard file was rewritten while the gates ran.
+
+What a pass does not prove:
+
+- **It is not a sandbox.** `--setup` and the test stages execute the agent's code as you, and so can any other stage: a linter loads plugins named in its config, and `python3 -m ruff` imports a `ruff.py` at the root when ruff is not installed. Run it in a container or on a machine you can throw away.
+- **It does not prove the agent's tests are honest.** The tests are the agent's own code, running in the process whose exit code is the verdict. A test file can assert nothing, and a `conftest.py` can exit 0 before any test runs. `gate-result` catches a weakened check; it does not catch a forged test result. The opt-in test-guard checks (red-green, mutation) narrow this and do not close it. Read the tests, or have a second agent that did not write them review them.
+- **Project settings outside the guard list are judged as the agent left them.** `pyproject.toml`, `package.json` and `.npmrc` decide which tools are installed and how they run, so a result can change them and pass (one `.npmrc` line can replace the shell every `npx` gate runs in). The same holds for ignore files, a lint config in a subdirectory that overrides the guarded one at the root, a `.prettierrc`, an `.editorconfig`, a test runner's own config, and any config the project had before the scaffold was installed (the manifest records only what the installer wrote, so a `ruff.toml` you already owned is not a guard file). `AGENTS.md`, `CLAUDE.md` and `.gitignore` are installed but not recorded in the manifest, so they are not guard files either. If a result touches any of these, read that part of the diff.
+
 ### Known Claude Code harness behaviors
 
 Three behaviors of the Claude Code harness cost time when they surprise you. Each has a working pattern.

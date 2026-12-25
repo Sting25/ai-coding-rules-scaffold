@@ -15,7 +15,7 @@ One command runs every installed gate: the hook's scanners, the linters, the typ
 .githooks/lib/run-gates --all      # every tracked file
 ```
 
-It prints one line per stage and exits non-zero on any `FAIL` or `DID-NOT-RUN`. A stage that did not run proved nothing: install the missing tool; never silence the line. `N/A`, `DISABLED` (in `.scaffold.toml`) and `CI-ONLY` stages do not fail it. `.githooks/lib/tool-preflight` lists each tool the gates need as `ok`, `missing` or `too-old`, with the install command: run it before starting work on a new machine.
+It prints one line per stage and exits non-zero on any `FAIL` or `DID-NOT-RUN`. A stage that did not run proved nothing: install the missing tool; never silence the line. `N/A`, `DISABLED` (in `.scaffold.toml`) and `CI-ONLY` stages do not fail it. `.githooks/lib/tool-preflight` lists each tool the gates need as `ok`, `missing` or `too-old`, with the install command: run it before starting work on a new machine. Whoever accepts your work may judge it with `.githooks/lib/gate-result`, which uses the base branch's checks on a clean copy of what you committed: uncommitted work is not judged, and a change to a hook, a check or a setting the scaffold installed rejects the whole result, so propose those separately.
 
 - The hook itself still runs on every commit. If another hook manager owns `core.hooksPath`, run `.githooks/pre-commit` directly; the doctor says which case applies.
 - If `--all` flags code you did not write, extend the config's ignores; never narrow the command.

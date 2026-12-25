@@ -8,8 +8,9 @@
 # a file first: piped into bash, a mistyped ref runs an empty script, exit 0.
 #   f=$(mktemp) && git show origin/main:.githooks/lib/gate-result >"$f" && bash "$f" <branch>
 #
-# Not a sandbox, and no proof the result's tests are honest: they are the
-# agent's code, running in the process whose exit code is the verdict.
+# Not a sandbox (any stage can end up running the result's code, not only the
+# tests), and no proof the result's tests are honest: they run in the process
+# whose exit code is the verdict.
 # bash 3.2-safe: no mapfile, no associative arrays.
 set -uo pipefail
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -180,7 +181,7 @@ if [ -n "$GUARD_DIFF" ]; then
   printf '%s\n' "$GUARD_DIFF" | sed -e 's/^/    /' -e 40q
   REASONS+=("the result changes guard files")
 else
-  printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting, tool directory or other file the installer wrote"
+  printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting, tool directory or other file in the install manifest"
 fi
 
 cg read-tree "$MERGED" || die "git read-tree failed"

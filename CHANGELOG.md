@@ -11,12 +11,14 @@ versioning follows [SemVer](https://semver.org/).
 - **A gate an orchestrator runs on a clean copy of an agent's result (#286).**
   New `githooks/lib/gate-result.template`, installed as
   `.githooks/lib/gate-result`. `gate-result <branch>` (or `--from <clone>`)
-  copies the committed result, puts the base branch's hooks, checks and
-  settings over it, and runs the base's `run-gates` there. It needs no
-  agent-specific configuration and gives one exit code: 0 accept, 1 reject,
-  2 could not judge. A result is rejected when a gate fails or did not run,
-  when it changes any file the installer wrote (named in a `guard` stage),
-  when it is not committed, when it adds no commits, or when a guard file was
+  merges the committed result into the base branch in a clean copy, puts the
+  base's hooks, checks and settings over it, and runs the base's `run-gates`
+  there. It needs no agent-specific configuration (and git 2.38 or newer) and
+  gives one exit code: 0 accept, 1 reject, 2 could not judge. A result is
+  rejected when a gate fails or did not run, when it changes a guard file
+  (anything in the install manifest, `.ruff.toml`, a gitleaks or zizmor
+  config, or a directory the gates take tools from; named in a `guard` stage), when it does not merge cleanly or
+  changes nothing, when it is not committed, or when a guard file was
   rewritten while the gates ran. `--setup '<command>'` installs dependencies
   in the copy first. It is not a sandbox, and a pass does not prove the
   result's own tests are honest.
