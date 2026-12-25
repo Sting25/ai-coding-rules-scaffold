@@ -50,7 +50,7 @@ gr_commit_index() { git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 60))
+  SKIP=$((SKIP + 62))
 else
 
 fixture_repo GR
@@ -287,6 +287,22 @@ mkdir -p "$GR_AGENT/w/.git/info"; echo '* filter=agent' >"$GR_AGENT/w/.git/info/
 gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
 if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_AGENT/ran-clean" ] && [ ! -e "$GR_AGENT/ran-fsmonitor" ]; then gr_ok "--from runs no program named in the agent clone's git config"
 else ls "$GR_AGENT" >>"$HOOK_OUT"; gr_bad "--from runs no program named in the agent clone's git config (exit $GR_RC)"; fi
+# The agent's object store is the agent's too. A loose object is planted under
+# the id of the base's .githooks/lib tree, listing a check-secrets that passes.
+gr_tab=$(printf '\t')
+gr_lib=$(git -C "$GR" rev-parse base:.githooks/lib)
+# shellcheck disable=SC2016  # written into the forged check, expanded there
+gr_weak=$(printf '#!/usr/bin/env bash\ncat >/dev/null\nexec "${0%%/*}/gate-status" secrets ran 1 ""\n' | git -C "$GR_AGENT/w" hash-object -w --stdin)
+gr_forged=$(git -C "$GR_AGENT/w" ls-tree "$gr_lib" | sed -E "s/^(100755 blob) [0-9a-f]+(${gr_tab}check-secrets)\$/\1 $gr_weak\2/" | git -C "$GR_AGENT/w" mktree)
+gr_o="$GR_AGENT/w/.git/objects"
+rm -f "$gr_o/${gr_lib:0:2}/${gr_lib:2}"; mkdir -p "$gr_o/${gr_lib:0:2}"
+cp "$gr_o/${gr_forged:0:2}/${gr_forged:2}" "$gr_o/${gr_lib:0:2}/${gr_lib:2}"
+echo "AKIA""IOSFODNN7EXAMPLE" >"$GR_AGENT/w/config.txt"
+git -C "$GR_AGENT/w" add config.txt; gr_commit_index "$GR_AGENT/w" "feat: config"
+git -C "$GR_AGENT/w" cat-file blob "$gr_weak" >"$GR_AGENT/w/.githooks/lib/check-secrets"
+gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
+gr_expect "a tree forged in the agent clone's object store does not replace the base's checks" 1 '^gate-result: REJECT '
+gr_lacks "and nothing in that run says ACCEPT" '^gate-result: ACCEPT'
 gr_c1=$(grep -cF '*/__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;' "$SCAFFOLD_DIR/githooks/lib/run-gates.template" || true)
 gr_c2=$(grep -cF '*/__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;' "$SCAFFOLD_DIR/githooks/lib/gate-result.template" || true)
 if [ "$gr_c1" -eq 1 ] && [ "$gr_c2" -eq 1 ]; then gr_ok "gate-result and run-gates ignore the same untracked tool caches"

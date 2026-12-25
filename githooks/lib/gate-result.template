@@ -73,8 +73,6 @@ if [ -n "$FROM" ]; then
   FROM_TOP=$(git -C "$FROM" rev-parse --show-toplevel 2>/dev/null) || die "--from $FROM is not a git repository"
   RESULT_SHA=$(git -C "$FROM_TOP" rev-parse --verify -q 'HEAD^{commit}') || die "--from $FROM has no commit"
   RESULT_DESC="HEAD of $FROM_TOP"
-  o=$(objects_of "$FROM_TOP") || die "cannot find the object store of $FROM"
-  ALT+=("$o")
 else
   RESULT_SHA=$(git -C "$SRC" rev-parse --verify -q "$REF^{commit}") || die "$REF is not a commit here (for another clone use --from <path>)"
   RESULT_DESC=$REF
@@ -96,6 +94,14 @@ cg() { git -C "$COPY" "$@"; }
 # post-index-change) on every step taken in the copy, `git init` included, and
 # in the gates' own git calls.
 cg config core.hooksPath "$TMP/no-hooks" || die "git config failed"
+if [ -n "$FROM_TOP" ]; then
+  # Fetched, never borrowed as an alternate: git does not re-hash what it reads
+  # from an object store, so the agent's clone could hand over a forged tree
+  # under the id of the base's .githooks. A fetch recomputes every id.
+  { cg update-ref refs/gate-result/base "$BASE_SHA" \
+    && cg fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules "$FROM_TOP" "$RESULT_SHA"; } \
+    || die "could not fetch $RESULT_SHA from $FROM_TOP"
+fi
 
 if [ -n "$FROM_TOP" ]; then
   # Status of the agent's files is taken with the COPY's repository, never the
