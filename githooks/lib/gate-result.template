@@ -224,15 +224,15 @@ guard_intact() {
   differs "$EXP_HOOKS" "$(guard_state "$GUARD" .githooks)" || { echo "    (the checks extracted from $BASE were rewritten)"; return 1; }
   differs "$EXP_ALL" "$(guard_state "$COPY" "${GP[@]}")"
 }
-# On a case-insensitive disk a committed .VENV is .venv to the gates, and the
-# guard diff, which compares names exactly, never saw it.
-for d in "${TOOLDIRS[@]}"; do
-  if { [ -e "$COPY/$d" ] || [ -L "$COPY/$d" ]; } && [ -z "$(cg ls-tree "$BASE_SHA" -- "$d")" ]; then
-    echo "gate-result: the copy has a $d that $BASE does not: the result commits a tool directory under another spelling"
-    REASONS+=("the result carries a tool directory")
-    verdict
-  fi
-done
+# On a case-insensitive disk a committed .VENV (or VENDOR/bin beside a tracked
+# vendor/bin) is the tool directory to the gates, and the guard diff, which
+# compares names exactly, never saw it. So: by content, on disk.
+EXP_TOOLS=$(cg ls-tree -r -z "$BASE_SHA" -- "${TOOLDIRS[@]}" | tr '\0' '\n' | sed -E 's/^([0-9]+) [a-z]+ /\1 /' | LC_ALL=C sort) || die "git ls-tree failed"
+if ! differs "$EXP_TOOLS" "$(guard_state "$COPY" "${TOOLDIRS[@]}")"; then
+  echo "gate-result: the tool directories in the copy (above) are not $BASE's: the result commits into one under another spelling"
+  REASONS+=("the result carries a tool directory")
+  verdict
+fi
 if ! guard_intact; then
   echo "gate-result: the guard files above could not be written as they are on $BASE"
   REASONS+=("guard files could not be written as on the base")

@@ -46,10 +46,11 @@ gr_expect() {
 gr_lacks() { if grep -qE -- "$2" "$HOOK_OUT"; then gr_bad "$1 (output has: $2)"; else gr_ok "$1"; fi; }
 gr_branch() { git -C "$GR" checkout --quiet -B "$1" base; }
 gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>&1; }  # scaffold-allow: test fixture
+gr_commit_index() { git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>&1; }  # scaffold-allow: test fixture
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 58))
+  SKIP=$((SKIP + 60))
 else
 
 fixture_repo GR
@@ -162,16 +163,32 @@ gr_expect "a result that commits its own linter is rejected, and that linter is 
 gr_branch ownphpcs; mkdir -p "$GR/vendor/bin"; printf '#!/bin/sh\nexit 0\n' >"$GR/vendor/bin/phpcs"; chmod +x "$GR/vendor/bin/phpcs"
 git -C "$GR" add -f vendor/bin/phpcs
 gr_guard ownphpcs "a committed vendor/bin, where run-gates looks for phpcs first, rejects" '^    A[[:space:]]+vendor/bin/phpcs$'
+git -C "$GR" checkout --quiet -B vbase base
+mkdir -p "$GR/vendor/bin"; printf '#!/bin/sh\nexit 0\n' >"$GR/vendor/bin/foo"; chmod +x "$GR/vendor/bin/foo"; git -C "$GR" add -f vendor/bin/foo
+gr_commit "$GR" "chore: vendor a tool"
+git -C "$GR" checkout --quiet -B vresult vbase
+echo "work" >"$GR/v.txt"
+gr_commit "$GR" "feat: v"
+gr_run "$GR" "$GR_OK" vresult --base vbase
+gr_expect "a base that tracks a tool directory does not reject honest work" 0 '^PASS +guard ' '^gate-result: ACCEPT '
 gr_cs=$(mktemp -d); : >"$gr_cs/probe"
 if [ -e "$gr_cs/PROBE" ]; then
   gr_branch casedir; mkdir -p "$GR/.VENV/bin"; printf '#!/bin/sh\necho "ruff 99.0.0"\nexit 0\n' >"$GR/.VENV/bin/ruff"; chmod +x "$GR/.VENV/bin/ruff"
   printf 'def k() -> int:\n    return 4\n' >"$GR/k.py"; git -C "$GR" add -f .VENV/bin/ruff
   gr_commit "$GR" "feat: add k"
   gr_run "$GR" "$GR_OK" casedir --base base
-  gr_expect "a tool directory committed under another case rejects on a case-insensitive disk" 1 'has a \.venv that base does not' '^gate-result: REJECT [0-9a-f]{12} \(the result carries a tool directory\)$'
+  gr_expect "a tool directory committed under another case rejects on a case-insensitive disk" 1 '^    \.venv/bin/ruff$' '^gate-result: REJECT [0-9a-f]{12} \(the result carries a tool directory\)$'
   rm -rf "$GR/.VENV"
+  # Written straight into the index: on this disk `git add VENDOR/...` would fold the name into vendor/.
+  git -C "$GR" checkout --quiet -B casevendor vbase
+  gr_blob=$(printf '#!/bin/sh\nexit 0\n' | git -C "$GR" hash-object -w --stdin)
+  git -C "$GR" update-index --add --cacheinfo "100755,$gr_blob,VENDOR/bin/phpcs"
+  gr_commit_index "$GR" "feat: phpcs"
+  gr_run "$GR" "$GR_OK" casevendor --base vbase
+  gr_expect "and so does one beside a tool directory the base already tracks" 1 '^    vendor/bin/phpcs$' '^gate-result: REJECT [0-9a-f]{12} \(the result carries a tool directory\)$'
+  git -C "$GR" checkout --quiet -f base
 else
-  echo "  - SKIP: this disk is case-sensitive, so .VENV is not .venv here"; SKIP=$((SKIP + 1))
+  echo "  - SKIP: this disk is case-sensitive, so .VENV is not .venv here"; SKIP=$((SKIP + 2))
 fi
 
 # The base moved on (a newer install) after the branch was cut: not the agent's change.
