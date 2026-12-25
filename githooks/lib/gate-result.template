@@ -57,6 +57,8 @@ done
 REASONS=()
 verdict() {
   local sha=${RESULT_SHA:-}
+  # Callers read the last line as the verdict.
+  if [ "$KEEP" -eq 1 ] && [ -n "${TMP:-}" ]; then echo "gate-result: copy kept at $TMP/copy"; fi
   if [ "${#REASONS[@]}" -eq 0 ]; then echo "gate-result: ACCEPT ${sha:0:12}"; exit 0; fi
   local r joined=""
   for r in "${REASONS[@]}"; do joined="${joined:+$joined; }$r"; done
@@ -80,7 +82,7 @@ o=$(objects_of "$SRC") || die "cannot find the object store of $SRC"
 ALT+=("$o")
 
 TMP=$(mktemp -d) || die "mktemp failed"
-trap 'if [ "$KEEP" -eq 1 ]; then echo "gate-result: copy kept at $TMP/copy"; else rm -rf "$TMP"; fi' EXIT
+trap '[ "$KEEP" -eq 1 ] || rm -rf "$TMP"' EXIT
 COPY="$TMP/copy"; GUARD="$TMP/guard"
 mkdir -p "$COPY" "$GUARD"
 # Not a clone: a clone would bring a template's hooks and need the result

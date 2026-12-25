@@ -282,8 +282,9 @@ fi
 
 gr_run "$GR" "$GR_OK" good --base base --keep
 gr_kept=$(sed -n 's/^gate-result: copy kept at //p' "$HOOK_OUT")
-if [ -n "$gr_kept" ] && [ -f "$gr_kept/a.py" ] && [ ! -e "$gr_kept/.git/hooks" ]; then gr_ok "--keep leaves the copy for inspection, with no hooks in it"; rm -rf "${gr_kept%/copy}"
-else gr_bad "--keep leaves the copy for inspection, with no hooks in it"; fi
+if [ -n "$gr_kept" ] && [ -f "$gr_kept/a.py" ] && [ ! -e "$gr_kept/.git/hooks" ] && tail -n 1 "$HOOK_OUT" | grep -q '^gate-result: ACCEPT '; then
+  gr_ok "--keep leaves the copy for inspection, with no hooks in it, and the verdict is still the last line"; rm -rf "${gr_kept%/copy}"
+else gr_bad "--keep leaves the copy for inspection, with no hooks in it, and the verdict is still the last line"; fi
 
 # --- the operator's own global hooks stay out of it --------------------------
 GR_GLOBAL=$(mktemp -d); mkdir -p "$GR_GLOBAL/hooks"
