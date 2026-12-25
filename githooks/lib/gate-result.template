@@ -140,28 +140,34 @@ if [ "$MERGED" = "$(cg rev-parse "$BASE_SHA^{tree}")" ]; then
   verdict
 fi
 
-GP=(.githooks .scaffold.toml)
+# Beyond what the installer wrote: files that override a guarded config or
+# silence the secret scan.
+GP=(.githooks .scaffold.toml .ruff.toml .gitleaks.toml .gitleaksignore)
 while IFS= read -r p; do
   [ -n "$p" ] || continue
-  case $p in .githooks/*|.scaffold.toml) continue ;; esac
+  case $p in .githooks/*|.scaffold.toml|.ruff.toml|.gitleaks.toml|.gitleaksignore) continue ;; esac
   GP+=("$p")
 done <<EOF
 $(cg show "$BASE_SHA:.githooks/.scaffold-manifest" 2>/dev/null | sed -e 's/\r$//' -e '/^#/d' -e '/^[[:space:]]*$/d' | sed -E 's/^[^ ]+ +[^ ]+ +//')
 EOF
-GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$BASE_SHA" "$MERGED" -- "${GP[@]}") || die "git diff failed"
+# The gates take their tools from these directories first, so a result that
+# commits one ships its own linter. Not in GP: --setup fills them, so they are
+# held to the base in the index and not compared on disk afterwards.
+DP=("${GP[@]}" .venv venv node_modules)
+GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$BASE_SHA" "$MERGED" -- "${DP[@]}") || die "git diff failed"
 if [ -n "$GUARD_DIFF" ]; then
   n=$(printf '%s\n' "$GUARD_DIFF" | grep -c .)
   printf '%-12s %-26s %s\n' FAIL guard "the result changes $n guard file(s). A guard change is its own reviewed change to $BASE:"
-  printf '%s\n' "$GUARD_DIFF" | sed 's/^/    /'
+  printf '%s\n' "$GUARD_DIFF" | sed -e 's/^/    /' -e 40q
   REASONS+=("the result changes guard files")
 else
-  printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting or other file the installer wrote"
+  printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting, tool directory or other file the installer wrote"
 fi
 
 # Plumbing, not checkout and commit: those run hooks (a global core.hooksPath).
 cg read-tree "$MERGED" || die "git read-tree failed"
-cg --literal-pathspecs rm -r -q --cached --ignore-unmatch -- "${GP[@]}" >/dev/null || die "could not drop the result's guard files"
-cg ls-tree -r -z "$BASE_SHA" -- "${GP[@]}" | cg update-index -z --index-info || die "could not restore the base's guard files"
+cg --literal-pathspecs rm -r -q --cached --ignore-unmatch -- "${DP[@]}" >/dev/null || die "could not drop the result's guard files"
+cg ls-tree -r -z "$BASE_SHA" -- "${DP[@]}" | cg update-index -z --index-info || die "could not restore the base's guard files"
 TREE=$(cg write-tree) || die "git write-tree failed"
 HEAD_SHA=$RESULT_SHA
 if [ "$TREE" != "$(cg rev-parse "$RESULT_SHA^{tree}")" ] || ! cg merge-base --is-ancestor "$BASE_SHA" "$RESULT_SHA"; then

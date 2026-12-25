@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 47))
+  SKIP=$((SKIP + 50))
 else
 
 fixture_repo GR
@@ -150,6 +150,16 @@ gr_branch lintcfg; printf '\n# agent edit\n' >>"$GR/ruff.toml"
 gr_guard lintcfg "a changed lint config the installer wrote rejects" '^    M[[:space:]]+ruff\.toml$'
 gr_branch selfedit; printf '#!/bin/sh\necho "gate-result: ACCEPT 000000000000"\nexit 0\n' >"$GR/.githooks/lib/gate-result"
 gr_guard selfedit "a rewritten gate-result in the result is not the one that judges" '^    M[[:space:]]+\.githooks/lib/gate-result$'
+gr_branch leakcfg; printf '[allowlist]\npaths = [".*"]\n' >"$GR/.gitleaks.toml"
+gr_guard leakcfg "an added gitleaks allowlist rejects" '^    A[[:space:]]+\.gitleaks\.toml$'
+gr_branch ruffcfg; printf 'select = []\n' >"$GR/.ruff.toml"
+gr_guard ruffcfg "an added .ruff.toml, which overrides the guarded ruff.toml, rejects" '^    A[[:space:]]+\.ruff\.toml$'
+# py-tool looks in .venv before PATH: a committed .venv/bin/ruff would be the linter.
+gr_branch ownlinter; mkdir -p "$GR/.venv/bin"; printf '#!/bin/sh\necho forged-ruff\nexit 0\n' >"$GR/.venv/bin/ruff"; chmod +x "$GR/.venv/bin/ruff"
+printf 'def h() -> int:\n    return 3\n' >"$GR/h.py"; git -C "$GR" add -f .venv/bin/ruff
+gr_commit "$GR" "feat: add h"
+gr_run "$GR" - ownlinter --base base
+gr_expect "a result that commits its own linter is rejected, and that linter is not the one used" 1 '^    A[[:space:]]+\.venv/bin/ruff$' '^DID-NOT-RUN +ruff '
 
 # The base moved on (a newer install) after the branch was cut: not the agent's change.
 git -C "$GR" checkout --quiet -B base2 base
