@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 45))
+  SKIP=$((SKIP + 47))
 else
 
 fixture_repo GR
@@ -225,6 +225,18 @@ gr_lacks "and the gates are not run on half a result" '^run-gates:'
 rm -f "$GR_AGENT/w/forgotten.py"; echo "# edit" >>"$GR_AGENT/w/b.py"
 gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
 gr_expect "a modified tracked file in the agent's clone rejects" 1 'has uncommitted work' '^gate-result: REJECT '
+git -C "$GR_AGENT/w" checkout --quiet -- b.py
+echo "y = 2" >"$GR_AGENT/w/staged.py"; git -C "$GR_AGENT/w" add staged.py
+gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
+gr_expect "a staged but uncommitted file in the agent's clone rejects" 1 'staged\.py' '^gate-result: REJECT [0-9a-f]{12} \(the result is not committed\)$'
+git -C "$GR_AGENT/w" rm --quiet --cached staged.py; rm -f "$GR_AGENT/w/staged.py"
+# The agent's clone is the agent's: its git config can name a program to run.
+git -C "$GR_AGENT/w" config filter.agent.clean "touch '$GR_AGENT/ran-clean'; cat"
+git -C "$GR_AGENT/w" config core.fsmonitor "touch '$GR_AGENT/ran-fsmonitor'; false"
+mkdir -p "$GR_AGENT/w/.git/info"; echo '* filter=agent' >"$GR_AGENT/w/.git/info/attributes"
+gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
+if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_AGENT/ran-clean" ] && [ ! -e "$GR_AGENT/ran-fsmonitor" ]; then gr_ok "--from runs no program named in the agent clone's git config"
+else ls "$GR_AGENT" >>"$HOOK_OUT"; gr_bad "--from runs no program named in the agent clone's git config (exit $GR_RC)"; fi
 gr_c1=$(grep -cF '*/__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;' "$SCAFFOLD_DIR/githooks/lib/run-gates.template" || true)
 gr_c2=$(grep -cF '*/__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;' "$SCAFFOLD_DIR/githooks/lib/gate-result.template" || true)
 if [ "$gr_c1" -eq 1 ] && [ "$gr_c2" -eq 1 ]; then gr_ok "gate-result and run-gates ignore the same untracked tool caches"

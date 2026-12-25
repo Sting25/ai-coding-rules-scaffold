@@ -64,7 +64,7 @@ verdict() {
   exit 1
 }
 
-RESULT_SHA=""; RESULT_DESC=""; ALT=()
+RESULT_SHA=""; RESULT_DESC=""; ALT=(); FROM_TOP=""
 if [ -n "$FROM" ]; then
   [ -d "$FROM" ] || die "--from $FROM is not a directory"
   FROM_TOP=$(git -C "$FROM" rev-parse --show-toplevel 2>/dev/null) || die "--from $FROM is not a git repository"
@@ -72,29 +72,6 @@ if [ -n "$FROM" ]; then
   RESULT_DESC="HEAD of $FROM_TOP"
   o=$(objects_of "$FROM_TOP") || die "cannot find the object store of $FROM"
   ALT+=("$o")
-  # core.fsmonitor names a program to run, and this repository is the agent's.
-  # The ignored caches are run-gates' list (case 69 fails if they drift).
-  DIRTY=""; SKIP_NEXT=0
-  git -C "$FROM_TOP" -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"${TMPDIR:-/tmp}/gate-result.$$.st" 2>/dev/null \
-    || { rm -f "${TMPDIR:-/tmp}/gate-result.$$.st"; die "git status failed in $FROM_TOP"; }
-  while IFS= read -r -d '' rec; do
-    if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi
-    xy=${rec:0:2}
-    case $xy in R?|C?|?R|?C) SKIP_NEXT=1 ;; esac
-    if [ "$xy" = '??' ]; then
-      case /${rec:3} in
-        */__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;
-      esac
-    fi
-    DIRTY="$DIRTY  $rec"$'\n'
-  done <"${TMPDIR:-/tmp}/gate-result.$$.st"
-  rm -f "${TMPDIR:-/tmp}/gate-result.$$.st"
-  if [ -n "$DIRTY" ]; then
-    echo "gate-result: $FROM_TOP has uncommitted work. Only committed work is judged:"
-    printf '%s' "$DIRTY" | head -n 20
-    REASONS+=("the result is not committed")
-    verdict
-  fi
 else
   RESULT_SHA=$(git -C "$SRC" rev-parse --verify -q "$REF^{commit}") || die "$REF is not a commit here (for another clone use --from <path>)"
   RESULT_DESC=$REF
@@ -112,6 +89,34 @@ git init -q --template= "$COPY" 2>/dev/null || git init -q "$COPY" || die "git i
 rm -rf "$COPY/.git/hooks"
 printf '%s\n' "${ALT[@]}" >"$COPY/.git/objects/info/alternates"
 cg() { git -C "$COPY" "$@"; }
+
+if [ -n "$FROM_TOP" ]; then
+  # Status of the agent's files is taken with the COPY's repository, never the
+  # agent's: its config can name programs for git to run (a clean filter,
+  # core.fsmonitor). Submodules are skipped for the same reason.
+  # The ignored caches are run-gates' list (case 69 fails if they drift).
+  DIRTY=""; SKIP_NEXT=0
+  { cg update-ref --no-deref HEAD "$RESULT_SHA" && GIT_INDEX_FILE="$TMP/from.idx" cg read-tree "$RESULT_SHA" \
+    && GIT_INDEX_FILE="$TMP/from.idx" cg --work-tree="$FROM_TOP" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=all >"$TMP/from.status" 2>/dev/null; } \
+    || die "could not compare $FROM_TOP with its HEAD"
+  while IFS= read -r -d '' rec; do
+    if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi
+    xy=${rec:0:2}
+    case $xy in R?|C?|?R|?C) SKIP_NEXT=1 ;; esac
+    if [ "$xy" = '??' ]; then
+      case /${rec:3} in
+        */__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;
+      esac
+    fi
+    DIRTY="$DIRTY  $rec"$'\n'
+  done <"$TMP/from.status"
+  if [ -n "$DIRTY" ]; then
+    echo "gate-result: $FROM_TOP has uncommitted work. Only committed work is judged:"
+    printf '%s' "$DIRTY" | head -n 20
+    REASONS+=("the result is not committed")
+    verdict
+  fi
+fi
 cg cat-file -e "$RESULT_SHA^{commit}" 2>/dev/null || die "the copy cannot read commit $RESULT_SHA"
 cg merge-base "$BASE_SHA" "$RESULT_SHA" >/dev/null 2>&1 || die "$RESULT_DESC shares no history with $BASE"
 echo "gate-result: judging the merge of $RESULT_DESC (${RESULT_SHA:0:12}) into $BASE (${BASE_SHA:0:12})"
