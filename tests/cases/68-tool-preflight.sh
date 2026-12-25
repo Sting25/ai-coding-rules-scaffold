@@ -67,7 +67,7 @@ tp_mode() { printf '[gates]\nmissing-tool = "%s"\n%s' "$2" "${3:-}" >"$1/.scaffo
 
 if [ "$TP_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no tool can be forced to missing"
-  SKIP=$((SKIP + 86))
+  SKIP=$((SKIP + 90))
 else
 
 TP_PF=.githooks/lib/tool-preflight
@@ -210,6 +210,17 @@ printf '[gates]\nmissing_tool = "error"\n' >"$TP/.scaffold.toml"
 printf 'def l() -> int:\n    return 1\n' >"$TP/l.py"
 tp_commit "$TP" - "feat: add l, ruff missing, misspelt key"
 tp_expect "a misspelt key in [gates] is named on every commit" 0 '\[gates\] has an unknown key \(missing_tool\)'
+tp_mode "$TP" ""
+printf 'def n() -> int:\n    return 1\n' >"$TP/n1.py"
+tp_commit "$TP" - "feat: add n1, ruff missing, empty value"
+tp_expect "an empty value is named and counts as \"error\"" 1 'missing-tool = "" is not "error" or "skip"' '^  ruff: install it with'
+# The word inside another setting's text is not the setting.
+printf '[rules.no-eval]\nreason = "the missing-tool page needs eval"\nexclude = ["docs/missing-tool.md"]\n' >"$TP/.scaffold.toml"
+printf 'def n() -> int:\n    return 2\n' >"$TP/n2.py"
+tp_commit "$TP" - "feat: add n2, ruff missing, the word in a reason string"
+tp_expect "the word in a reason string or a path leaves the mode off" 0 'gate\(s\) skipped: ruff'
+tp_lacks "and prints no message about the setting" 'mentions missing-tool'
+git -C "$TP" reset --quiet --hard HEAD~1
 # The setting is present and its reader cannot run: refuse, do not fall back to off.
 tp_mode "$TP" error
 chmod -x "$TP/.githooks/lib/scaffold-config"
@@ -224,6 +235,11 @@ tp_expect "the doctor reports a reader that cannot read the setting as a gap" 1 
 printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
 tp_commit "$TP" - "feat: add m, scaffold-config crashes"
 tp_expect "mode set and lib/scaffold-config crashes: the commit is refused" 1 'mentions missing-tool but \.githooks/lib/scaffold-config could not read it'
+tp_mode "$TP" error
+printf '#!/bin/sh\necho skip\nexit 1\n' >"$TP/.githooks/lib/scaffold-config"
+printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
+tp_commit "$TP" - "feat: add m, scaffold-config answers then fails"
+tp_expect "a reader that answers and then exits non-zero is not believed" 1 'mentions missing-tool but \.githooks/lib/scaffold-config could not read it'
 git -C "$TP" reset --quiet --hard HEAD; rm -f "$TP/.scaffold.toml"
 
 # "Declared" means asked for or installed, never merely mentioned (real
@@ -246,10 +262,15 @@ tp_decl_is eslint_declared yes \
   package.json '{ "devDependencies": { "eslint": "^9.35.0" } }' package.json '{ "eslintConfig": { "root": true } }' \
   package.json '{ "scripts": { "lint": "eslint ." } }' package.json '{ "scripts": { "lint": "tsc && npx eslint@9 ." } }' \
   package.json '{ "scripts": { "lint": "./node_modules/.bin/eslint src" } }' .eslintrc.yml 'root: true' eslint.config.mts 'export default [];' \
+  package.json '{ "scripts": { "lint": "NODE_ENV=x eslint ." } }' package.json '{ "scripts": { "lint": "pnpm exec eslint ." } }' \
   yarn.lock 'eslint@^9.35.0:' yarn.lock '"eslint@npm:^9.35.0":' pnpm-lock.yaml '  eslint@9.35.0:' pnpm-lock.yaml '  /eslint/8.57.0:' \
-  pnpm-lock.yaml '      eslint:' package-lock.json '    "node_modules/eslint": {' bun.lock '    "eslint": ["eslint@9.35.0", "", {}],'
+  package-lock.json '    "node_modules/eslint": {' bun.lock '    "eslint": ["eslint@9.35.0", "", {}],'
 tp_decl_is eslint_declared no \
-  package.json '{ "name": "x" }' package.json '{ "description": "my eslint plugin" }' package.json '{ "scripts": { "lint": "echo no eslint here" } }' \
+  package.json '{ "name": "x" }' package.json '{ "description": "my eslint plugin" }' package.json '{ "description": "eslint rules for our team" }' \
+  pnpm-lock.yaml '    peerDependenciesMeta:
+      eslint:
+        optional: true' \
+  \
   package.json '{ "devDependencies": { "eslint-config-prettier": "9" } }' package.json '{ "devDependencies": { "@typescript-eslint/parser": "8" } }' \
   package.json '{ "scripts": { "eslint-fix-later": "echo" } }' pnpm-lock.yaml "      eslint: '>=7'" pnpm-lock.yaml '  eslint-plugin-x@1.0.0:' \
   pnpm-lock.yaml "  '@eslint/js@9.35.0':" yarn.lock 'eslint-scope@^8.0.0:' package-lock.json '    "node_modules/eslint-scope": {'
@@ -258,7 +279,9 @@ tp_decl_is phpcs_declared yes \
   composer.json '{ "require-dev": { "squizlabs/PHP_CodeSniffer": "^3" } }' composer.json '{ "require-dev": { "wp-coding-standards/wpcs": "^3" } }' \
   composer.lock '            "name": "squizlabs/php_codesniffer",'
 tp_decl_is phpcs_declared no \
-  composer.json '{}' composer.json '{ "description": "our coding-standard notes" }' composer.json '{ "require": { "foo/phpcs-report-viewer": "1" } }' \
+  composer.json '{}' composer.json '{ "description": "our coding-standard notes" }' \
+  composer.json '{ "config": { "allow-plugins": { "dealerdirect/phpcodesniffer-composer-installer": false } } }' \
+  composer.json '{ "require": { "foo/phpcs-report-viewer": "1" } }' \
   composer.lock '                "doctrine/coding-standard": "^12.0 || ^14.0",' composer.lock '                "squizlabs/php_codesniffer": "^3.7",' \
   composer.lock '            "keywords": ["phpcs", "static analysis"],'
 

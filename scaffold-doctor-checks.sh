@@ -250,14 +250,14 @@ doctor_tools() {
   # Same reading as the hook: the reader's last line is the answer, earlier
   # lines are warnings about the file, and any other answer means it cannot
   # read a setting the file mentions.
-  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config missing-tool 2>&1 || true)
+  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config missing-tool 2>&1) || mode=""
   case ${mode##*$'\n'} in
     error|skip)
       case $mode in *$'\n'*) note_always "${mode%%$'\n'*}" ;; esac
       mode=${mode##*$'\n'} ;;
     *)
       mode=""
-      if grep -qsiE '^[^#]*missing[-_]tool' .scaffold.toml; then
+      if grep -qsiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' .scaffold.toml; then
         gap ".scaffold.toml mentions missing-tool but lib/scaffold-config cannot read it: the hook refuses every commit" "re-run install.sh"
       fi ;;
   esac

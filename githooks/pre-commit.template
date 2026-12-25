@@ -207,19 +207,20 @@ FAILED=0; unset RL_RULE RL_FILE
 FAIL_CLOSED=0; FC_EXEMPT=" "
 if [ "${SCAFFOLD_GATE_STRICT:-}" != 1 ]; then
   # The reader's last line is its answer (`error` or `skip`); lines before it
-  # are warnings about the file. Any other answer means the reader is missing,
-  # not executable, crashed or predates the setting. If the file mentions the
+  # are warnings about the file. Any other answer, or a non-zero exit, means
+  # the reader is missing, not executable, crashed or predates the setting. If the file mentions the
   # setting, refusing is then the only reply that does not quietly turn the
   # mode off; if it does not, there is nothing to read and nothing to say.
   MT_OUT=""
-  [ ! -x "$LIB/scaffold-config" ] || MT_OUT=$("$LIB/scaffold-config" missing-tool 2>&1 || true)
+  [ ! -x "$LIB/scaffold-config" ] || MT_OUT=$("$LIB/scaffold-config" missing-tool 2>&1) || MT_OUT=""
   case ${MT_OUT##*$'\n'} in
     error|skip)
       [ "${MT_OUT##*$'\n'}" != error ] || FAIL_CLOSED=1
       case $MT_OUT in *$'\n'*) printf '%s\n' "${MT_OUT%$'\n'*}" >&2 ;; esac
       ;;
     *)
-      if grep -qsiE '^[^#]*missing[-_]tool' .scaffold.toml; then
+      # a key or a table header, not the word inside some other value
+      if grep -qsiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' .scaffold.toml; then
         echo "error: .scaffold.toml mentions missing-tool but .githooks/lib/scaffold-config could not read it (missing, not executable, or broken); re-run install.sh" >&2
         exit 1
       fi

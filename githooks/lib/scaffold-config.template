@@ -373,7 +373,10 @@ case "$cmd" in
     # value that is neither is a typo in a setting someone meant to turn on,
     # so it counts as `error` and is named on stderr; so is an unknown key in
     # [gates], which is how `missing_tool` would otherwise switch nothing on.
-    mt=$("$BASH" "$0" get gates missing-tool) || { echo "scaffold-config: could not read [gates] missing-tool; treating it as \"error\"" >&2; echo error; exit 0; }
+    # The trailing x tells "set to an empty value" from "not set".
+    mt=$("$BASH" "$0" get gates missing-tool && printf x) || { echo "scaffold-config: could not read [gates] missing-tool; treating it as \"error\"" >&2; echo error; exit 0; }
+    mt_set=1; [ "$mt" != x ] || mt_set=0
+    mt=${mt%x}; mt=${mt%$'\n'}
     unknown=$(LC_ALL=C awk '
       function trim(s){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); return s }
       { t=$0; sub(/\r$/,"",t); if (NR==1) sub(/^\357\273\277/,"",t); t=trim(t)
@@ -385,14 +388,17 @@ case "$cmd" in
     [ -z "$unknown" ] || echo "scaffold-config: .scaffold.toml [gates] has an unknown key (${unknown//$'\n'/, }); the only key is missing-tool" >&2
     # Mentioned but not read ([Gates], [gate], a bare top-level key, a colon
     # for the equals sign): say so, since it switches nothing on.
-    if [ -z "$mt" ] && grep -qiE '^[^#]*missing[-_]tool' "$CONFIG" && [ -z "$unknown" ]; then
+    # Only a key or a table header counts as a mention: the word inside a
+    # reason string or an exclude path is somebody's prose.
+    if [ "$mt_set" -eq 0 ] && grep -qiE '^[[:space:]]*\[?[^#=:]*missing[-_]?tool' "$CONFIG" && [ -z "$unknown" ]; then
       echo "scaffold-config: .scaffold.toml mentions missing-tool, but not as  [gates]  missing-tool = \"error\"  so it has no effect" >&2
     fi
     # Case-insensitive by pattern, not through tr: the doctor also runs this
     # under a PATH that has little more than bash and awk.
-    case $mt in
-      [Ee][Rr][Rr][Oo][Rr]) echo error ;;
-      ''|[Ss][Kk][Ii][Pp]|[Ww][Aa][Rr][Nn]|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]) echo skip ;;
+    case $mt_set:$mt in
+      0:) echo skip ;;
+      1:[Ee][Rr][Rr][Oo][Rr]) echo error ;;
+      1:[Ss][Kk][Ii][Pp]|1:[Ww][Aa][Rr][Nn]|1:[Oo][Ff][Ff]|1:[Ff][Aa][Ll][Ss][Ee]) echo skip ;;
       *) echo "scaffold-config: .scaffold.toml [gates] missing-tool = \"$mt\" is not \"error\" or \"skip\"; treating it as \"error\"" >&2; echo error ;;
     esac
     ;;
