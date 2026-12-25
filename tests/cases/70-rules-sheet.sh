@@ -39,6 +39,11 @@ rs_copy; printf '%04100d\n' 0 >>"$RS/rules-sheet.md"; rs_check
 rs_expect "a sheet under the word cap and over the byte cap fails" 1 '^check-rules-sheet: rules-sheet\.md is [0-9]+ bytes; the cap is 4000$'
 if grep -qE 'words; the cap' "$HOOK_OUT"; then rs_bad "and only the byte cap is named"; else rs_ok "and only the byte cap is named"; fi
 
+rs_copy; rs_pad=$((350 - $(wc -w <"$RS/rules-sheet.md"))); rs_edit rules-sheet.md "s/^Short form of the full rules\\./Short form of the full rules.$(printf ' pad%.0s' $(seq 1 "$rs_pad"))/"; rs_check
+rs_expect "a sheet of exactly 350 words passes" 0 '^check-rules-sheet: in step \(350 of 350 words'
+rs_copy; rs_edit rules-sheet.md "s/^Short form of the full rules\\./Short form of the full rules.$(printf ' pad%.0s' $(seq 1 $((rs_pad + 1))))/"; rs_check
+rs_expect "and one of 351 words fails" 1 '^check-rules-sheet: rules-sheet\.md is 351 words; the cap is 350$'
+
 # 2. a sheet line names a rule that is gone or retitled
 rs_copy; rs_edit rules-sheet.md 's/\[c13\]/[c99]/'; rs_check
 rs_expect "a tag for a coding rule that does not exist fails" 1 '^check-rules-sheet: the sheet cites \[c99\], which is not a rule'
@@ -61,6 +66,8 @@ rs_copy; rs_edit rules-sheet.md 's/ \[c14\]//'; rs_check
 rs_expect "a rule classed sheet that the sheet no longer cites fails" 1 '^check-rules-sheet: "c14" is classed sheet but no sheet line cites it$'
 rs_copy; rs_edit rules-sheet.md 's/\[c5\]/[c5] [c1]/'; rs_check
 rs_expect "a rule classed gate that the sheet cites fails" 1 '^check-rules-sheet: "c1" is cited by the sheet but classed gate$'
+rs_copy; rs_edit rules-sheet.md 's/\[c5\]/[c5] [o: Pause signals stop work]/'; rs_check
+rs_expect "a rule classed omit that the sheet cites fails" 1 '^check-rules-sheet: "o: Pause signals stop work" is cited by the sheet but classed omit$'
 rs_copy; rs_edit scripts/rules-sheet.lock 's/^omit \(.* o: Pause signals stop work\)$/later \1/'; rs_check
 rs_expect "an unknown class fails" 1 '^check-rules-sheet: "o: Pause signals stop work" has the unknown class "later"'
 rs_copy; rs_edit operational-rules.md '/^### Pause signals stop work$/,/^### Ask before expanding scope$/{/^### Ask/!d;}'; rs_check
@@ -95,6 +102,12 @@ rs_check
 rs_expect "and a plain run then agrees" 0 '^check-rules-sheet: in step '
 rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check --update
 rs_expect "--update does not class a new rule" 1 '^check-rules-sheet: "o: A brand new rule" is a full rule with no class'
+rs_copy; rs_check --frobnicate
+rs_expect "an unknown mode is exit 2" 2 '^usage: check-rules-sheet\.sh '
+rs_copy; rm "$RS/operational-rules.md"; rs_check
+rs_expect "a missing rule document is exit 2" 2 'operational-rules\.md is missing$'
+rs_copy; : >"$RS/coding-rules.md"; : >"$RS/AGENTS.md.template"; : >"$RS/operational-rules.md"; rs_check
+rs_expect "documents with no rules in them are not in step" 1 'is not a rule in the full documents'
 rs_copy; rm "$RS/scripts/rules-sheet.lock"; rs_check
 rs_expect "a missing lock is exit 2, not a pass" 2 'rules-sheet\.lock is missing$'
 
