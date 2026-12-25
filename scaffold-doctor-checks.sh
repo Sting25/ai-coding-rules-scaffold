@@ -247,7 +247,20 @@ doctor_tools() {
   local st tool rest mode="" out rc=0
   [ -x .githooks/lib/tool-preflight ] || return 0
   section "tools the installed gates need (.githooks/lib/tool-preflight)"
-  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config missing-tool 2>/dev/null || true)
+  # Same reading as the hook: the reader's last line is the answer, earlier
+  # lines are warnings about the file, and any other answer means it cannot
+  # read a setting the file mentions.
+  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config missing-tool 2>&1 || true)
+  case ${mode##*$'\n'} in
+    error|skip)
+      case $mode in *$'\n'*) note_always "${mode%%$'\n'*}" ;; esac
+      mode=${mode##*$'\n'} ;;
+    *)
+      mode=""
+      if grep -qsiE '^[^#]*missing[-_]tool' .scaffold.toml; then
+        gap ".scaffold.toml mentions missing-tool but lib/scaffold-config cannot read it: the hook refuses every commit" "re-run install.sh"
+      fi ;;
+  esac
   out=$(.githooks/lib/tool-preflight 2>&1) || rc=$?
   if [ "$rc" -ge 2 ]; then
     gap "lib/tool-preflight could not run (exit $rc): ${out%%$'\n'*}" "re-run install.sh"

@@ -349,9 +349,11 @@ case "$cmd" in
         if (NR==1) sub(/^\357\273\277/,"",line)   # a UTF-8 byte-order mark
         t=trim(line)
         if (t=="" || t ~ /^#/) next
-        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); sec=trim(sec); next }
+        # quotes and spaces are dropped from the header and the key, so
+        # ["gates"], gates . missing-tool and gates."missing-tool" all read
+        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); gsub(/["\047 \t]/,"",sec); next }
         eq=index(t,"="); if (eq==0) next
-        key=unq(trim(substr(t,1,eq-1)))
+        key=substr(t,1,eq-1); gsub(/["\047 \t]/,"",key)
         # [gates] then key, or the dotted form gates.key before any table
         if (!((sec==want && key==wkey) || (sec=="" && key==want "." wkey))) next
         val=trim(substr(t,eq+1))
@@ -376,14 +378,21 @@ case "$cmd" in
       function trim(s){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); return s }
       { t=$0; sub(/\r$/,"",t); if (NR==1) sub(/^\357\273\277/,"",t); t=trim(t)
         if (t=="" || t ~ /^#/) next
-        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); sec=trim(sec); next }
+        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); gsub(/["\047 \t]/,"",sec); next }
         eq=index(t,"="); if (eq==0 || sec!="gates") next
         k=trim(substr(t,1,eq-1)); gsub(/["\047]/,"",k)
         if (k!="missing-tool") print k }' "$CONFIG")
     [ -z "$unknown" ] || echo "scaffold-config: .scaffold.toml [gates] has an unknown key (${unknown//$'\n'/, }); the only key is missing-tool" >&2
-    case $(printf '%s' "$mt" | tr '[:upper:]' '[:lower:]') in
-      error) echo error ;;
-      ''|skip|warn|off|false) echo skip ;;
+    # Mentioned but not read ([Gates], [gate], a bare top-level key, a colon
+    # for the equals sign): say so, since it switches nothing on.
+    if [ -z "$mt" ] && grep -qiE '^[^#]*missing[-_]tool' "$CONFIG" && [ -z "$unknown" ]; then
+      echo "scaffold-config: .scaffold.toml mentions missing-tool, but not as  [gates]  missing-tool = \"error\"  so it has no effect" >&2
+    fi
+    # Case-insensitive by pattern, not through tr: the doctor also runs this
+    # under a PATH that has little more than bash and awk.
+    case $mt in
+      [Ee][Rr][Rr][Oo][Rr]) echo error ;;
+      ''|[Ss][Kk][Ii][Pp]|[Ww][Aa][Rr][Nn]|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]) echo skip ;;
       *) echo "scaffold-config: .scaffold.toml [gates] missing-tool = \"$mt\" is not \"error\" or \"skip\"; treating it as \"error\"" >&2; echo error ;;
     esac
     ;;

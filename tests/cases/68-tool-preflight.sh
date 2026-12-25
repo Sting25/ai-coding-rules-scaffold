@@ -67,7 +67,7 @@ tp_mode() { printf '[gates]\nmissing-tool = "%s"\n%s' "$2" "${3:-}" >"$1/.scaffo
 
 if [ "$TP_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no tool can be forced to missing"
-  SKIP=$((SKIP + 70))
+  SKIP=$((SKIP + 86))
 else
 
 TP_PF=.githooks/lib/tool-preflight
@@ -188,13 +188,20 @@ tp_lacks "mode on: a passing commit prints no fail-closed message" 'missing-tool
 # named, never silently off.
 tp_n=0
 for tp_cfg in "[gates]\nmissing-tool = 'error'\n" 'gates.missing-tool = "error"\n' "[gates]\n'missing-tool' = \"error\"\n" \
-              '\357\273\277[gates]\nmissing-tool = "error"\n' '[gates]\r\nmissing-tool = "ERROR"  # why\r\n'; do
+              '\357\273\277[gates]\nmissing-tool = "error"\n' '[gates]\r\nmissing-tool = "ERROR"  # why\r\n' \
+              '["gates"]\nmissing-tool = "error"\n' 'gates . "missing-tool" = "error"\n'; do
   tp_n=$((tp_n + 1))
   # shellcheck disable=SC2059  # the config text carries its own escapes
   printf "$tp_cfg" >"$TP/.scaffold.toml"; printf 'def k() -> int:\n    return %s\n' "$tp_n" >"$TP/k$tp_n.py"
   tp_commit "$TP" - "feat: add k$tp_n, ruff missing, spelling $tp_n"
-  tp_expect "mode on, spelling $tp_n (single quotes, dotted key, quoted key, byte-order mark, CRLF and upper case)" 1 '^  ruff: install it with: pip install ruff$'
+  tp_expect "mode on, spelling $tp_n (single quotes, dotted key, quoted key, byte-order mark, CRLF and upper case, quoted table, spaced dotted key)" 1 '^  ruff: install it with: pip install ruff$'
+  tp_lacks "spelling $tp_n is read as written, not rescued as an unrecognised value" 'is not "error" or "skip"'
 done
+printf '[Gates]\nmissing-tool = "error"\n' >"$TP/.scaffold.toml"
+printf 'def l() -> int:\n    return 1\n' >"$TP/l.py"
+tp_commit "$TP" - "feat: add l, ruff missing, wrong table name"
+tp_expect "a setting under the wrong table is named on every commit" 0 'mentions missing-tool, but not as'
+git -C "$TP" reset --quiet --hard HEAD~1
 tp_mode "$TP" true
 printf 'def l() -> int:\n    return 1\n' >"$TP/l.py"
 tp_commit "$TP" - "feat: add l, ruff missing, unrecognised value"
@@ -208,8 +215,52 @@ tp_mode "$TP" error
 chmod -x "$TP/.githooks/lib/scaffold-config"
 printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
 tp_commit "$TP" - "feat: add m, scaffold-config not executable"
-tp_expect "mode set but lib/scaffold-config cannot run: the commit is refused" 1 'sets missing-tool but \.githooks/lib/scaffold-config is missing or not executable'
-chmod +x "$TP/.githooks/lib/scaffold-config"; git -C "$TP" reset --quiet --hard HEAD; rm -f "$TP/.scaffold.toml"
+tp_expect "mode set but lib/scaffold-config cannot run: the commit is refused" 1 'mentions missing-tool but \.githooks/lib/scaffold-config could not read it'
+chmod +x "$TP/.githooks/lib/scaffold-config"; git -C "$TP" reset --quiet --hard HEAD
+tp_mode "$TP" error
+printf '#!/bin/sh\nexit 1\n' >"$TP/.githooks/lib/scaffold-config"
+tp_run "$TP" "$TP_NEW" "$SCAFFOLD_DIR/scaffold-doctor.sh"
+tp_expect "the doctor reports a reader that cannot read the setting as a gap" 1 'mentions missing-tool but lib/scaffold-config cannot read it'
+printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
+tp_commit "$TP" - "feat: add m, scaffold-config crashes"
+tp_expect "mode set and lib/scaffold-config crashes: the commit is refused" 1 'mentions missing-tool but \.githooks/lib/scaffold-config could not read it'
+git -C "$TP" reset --quiet --hard HEAD; rm -f "$TP/.scaffold.toml"
+
+# "Declared" means asked for or installed, never merely mentioned (real
+# lockfiles name eslint as an optional peer and phpcs in a dependency's own
+# require-dev). tp_decl_is <function> <yes|no> <file> <content>...
+tp_decl_is() {
+  local fn=$1 want=$2 d got bad=""
+  shift 2
+  while [ $# -ge 2 ]; do
+    d=$(mktemp -d); printf '%s\n' "$2" >"$d/$1"
+    # shellcheck source=githooks/lib/tool-detect.template
+    if ( cd "$d" && . "$SCAFFOLD_DIR/githooks/lib/tool-detect.template" && "$fn" ); then got=yes; else got=no; fi
+    [ "$got" = "$want" ] || bad="$bad [$1: $2]"
+    rm -rf "$d"; shift 2
+  done
+  if [ -z "$bad" ]; then tp_ok "$fn is $want for each shape that should be $want"
+  else echo "$fn should be $want for:$bad" >"$HOOK_OUT"; tp_bad "$fn is $want for each shape that should be $want"; fi
+}
+tp_decl_is eslint_declared yes \
+  package.json '{ "devDependencies": { "eslint": "^9.35.0" } }' package.json '{ "eslintConfig": { "root": true } }' \
+  package.json '{ "scripts": { "lint": "eslint ." } }' package.json '{ "scripts": { "lint": "tsc && npx eslint@9 ." } }' \
+  package.json '{ "scripts": { "lint": "./node_modules/.bin/eslint src" } }' .eslintrc.yml 'root: true' eslint.config.mts 'export default [];' \
+  yarn.lock 'eslint@^9.35.0:' yarn.lock '"eslint@npm:^9.35.0":' pnpm-lock.yaml '  eslint@9.35.0:' pnpm-lock.yaml '  /eslint/8.57.0:' \
+  pnpm-lock.yaml '      eslint:' package-lock.json '    "node_modules/eslint": {' bun.lock '    "eslint": ["eslint@9.35.0", "", {}],'
+tp_decl_is eslint_declared no \
+  package.json '{ "name": "x" }' package.json '{ "description": "my eslint plugin" }' package.json '{ "scripts": { "lint": "echo no eslint here" } }' \
+  package.json '{ "devDependencies": { "eslint-config-prettier": "9" } }' package.json '{ "devDependencies": { "@typescript-eslint/parser": "8" } }' \
+  package.json '{ "scripts": { "eslint-fix-later": "echo" } }' pnpm-lock.yaml "      eslint: '>=7'" pnpm-lock.yaml '  eslint-plugin-x@1.0.0:' \
+  pnpm-lock.yaml "  '@eslint/js@9.35.0':" yarn.lock 'eslint-scope@^8.0.0:' package-lock.json '    "node_modules/eslint-scope": {'
+tp_decl_is phpcs_declared yes \
+  phpcs.xml.dist '<ruleset/>' .phpcs.xml '<ruleset/>' composer.json '{ "require-dev": { "squizlabs/php_codesniffer": "^3" } }' \
+  composer.json '{ "require-dev": { "squizlabs/PHP_CodeSniffer": "^3" } }' composer.json '{ "require-dev": { "wp-coding-standards/wpcs": "^3" } }' \
+  composer.lock '            "name": "squizlabs/php_codesniffer",'
+tp_decl_is phpcs_declared no \
+  composer.json '{}' composer.json '{ "description": "our coding-standard notes" }' composer.json '{ "require": { "foo/phpcs-report-viewer": "1" } }' \
+  composer.lock '                "doctrine/coding-standard": "^12.0 || ^14.0",' composer.lock '                "squizlabs/php_codesniffer": "^3.7",' \
+  composer.lock '            "keywords": ["phpcs", "static analysis"],'
 
 # A tool that is on disk but cannot run is not ok; stderr noise is not a version.
 TP_DEAD=$(mktemp -d); tp_tool "$TP_DEAD" pytest "pytest 9.1.1"

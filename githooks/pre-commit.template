@@ -206,14 +206,25 @@ FAILED=0; unset RL_RULE RL_FILE
 # With the variable already set in the environment nothing here applies.
 FAIL_CLOSED=0; FC_EXEMPT=" "
 if [ "${SCAFFOLD_GATE_STRICT:-}" != 1 ]; then
-  if [ -x "$LIB/scaffold-config" ]; then
-    [ "$("$LIB/scaffold-config" missing-tool || true)" != error ] || FAIL_CLOSED=1
-  elif grep -qsE '^[^#]*missing-tool' .scaffold.toml; then
-    # The setting is there and its reader is not: refusing is the only answer
-    # that does not quietly turn the mode off.
-    echo "error: .scaffold.toml sets missing-tool but .githooks/lib/scaffold-config is missing or not executable, so the setting cannot be read; re-run install.sh (or chmod +x it)" >&2
-    exit 1
-  fi
+  # The reader's last line is its answer (`error` or `skip`); lines before it
+  # are warnings about the file. Any other answer means the reader is missing,
+  # not executable, crashed or predates the setting. If the file mentions the
+  # setting, refusing is then the only reply that does not quietly turn the
+  # mode off; if it does not, there is nothing to read and nothing to say.
+  MT_OUT=""
+  [ ! -x "$LIB/scaffold-config" ] || MT_OUT=$("$LIB/scaffold-config" missing-tool 2>&1 || true)
+  case ${MT_OUT##*$'\n'} in
+    error|skip)
+      [ "${MT_OUT##*$'\n'}" != error ] || FAIL_CLOSED=1
+      case $MT_OUT in *$'\n'*) printf '%s\n' "${MT_OUT%$'\n'*}" >&2 ;; esac
+      ;;
+    *)
+      if grep -qsiE '^[^#]*missing[-_]tool' .scaffold.toml; then
+        echo "error: .scaffold.toml mentions missing-tool but .githooks/lib/scaffold-config could not read it (missing, not executable, or broken); re-run install.sh" >&2
+        exit 1
+      fi
+      ;;
+  esac
   [ "$FAIL_CLOSED" -eq 0 ] || export SCAFFOLD_GATE_STRICT=1
 fi
 skip_undeclared() {
