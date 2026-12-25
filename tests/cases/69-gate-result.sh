@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 51))
+  SKIP=$((SKIP + 53))
 else
 
 fixture_repo GR
@@ -160,6 +160,20 @@ printf 'def h() -> int:\n    return 3\n' >"$GR/h.py"; git -C "$GR" add -f .venv/
 gr_commit "$GR" "feat: add h"
 gr_run "$GR" - ownlinter --base base
 gr_expect "a result that commits its own linter is rejected, and that linter is not the one used" 1 '^    A[[:space:]]+\.venv/bin/ruff$' '^DID-NOT-RUN +ruff '
+gr_branch ownphpcs; mkdir -p "$GR/vendor/bin"; printf '#!/bin/sh\nexit 0\n' >"$GR/vendor/bin/phpcs"; chmod +x "$GR/vendor/bin/phpcs"
+git -C "$GR" add -f vendor/bin/phpcs
+gr_guard ownphpcs "a committed vendor/bin, where run-gates looks for phpcs first, rejects" '^    A[[:space:]]+vendor/bin/phpcs$'
+gr_cs=$(mktemp -d); : >"$gr_cs/probe"
+if [ -e "$gr_cs/PROBE" ]; then
+  gr_branch casedir; mkdir -p "$GR/.VENV/bin"; printf '#!/bin/sh\necho "ruff 99.0.0"\nexit 0\n' >"$GR/.VENV/bin/ruff"; chmod +x "$GR/.VENV/bin/ruff"
+  printf 'def k() -> int:\n    return 4\n' >"$GR/k.py"; git -C "$GR" add -f .VENV/bin/ruff
+  gr_commit "$GR" "feat: add k"
+  gr_run "$GR" "$GR_OK" casedir --base base
+  gr_expect "a tool directory committed under another case rejects on a case-insensitive disk" 1 'has a \.venv that base does not' '^gate-result: REJECT [0-9a-f]{12} \(the result carries a tool directory\)$'
+  rm -rf "$GR/.VENV"
+else
+  echo "  - SKIP: this disk is case-sensitive, so .VENV is not .venv here"; SKIP=$((SKIP + 1))
+fi
 
 # The base moved on (a newer install) after the branch was cut: not the agent's change.
 git -C "$GR" checkout --quiet -B base2 base

@@ -4,8 +4,9 @@
 # tests/cases/69-gate-result.sh. Exit 0 accept, 1 reject, 2 could not judge.
 #
 # Uses no file beside itself (everything comes from the base ref through git),
-# because the copy in the agent's tree may be the weakened one:
-#   git show origin/main:.githooks/lib/gate-result | bash -s -- <branch>
+# because the copy in the agent's tree may be the weakened one. Extract it to
+# a file first: piped into bash, a mistyped ref runs an empty script, exit 0.
+#   f=$(mktemp) && git show origin/main:.githooks/lib/gate-result >"$f" && bash "$f" <branch>
 #
 # Not a sandbox, and no proof the result's tests are honest: they are the
 # agent's code, running in the process whose exit code is the verdict.
@@ -159,7 +160,8 @@ EOF
 # The gates take their tools from these directories first, so a result that
 # commits one ships its own linter. Not in GP: --setup fills them, so they are
 # held to the base in the index and not compared on disk afterwards.
-DP=("${GP[@]}" .venv venv node_modules)
+TOOLDIRS=(.venv venv node_modules vendor/bin)
+DP=("${GP[@]}" "${TOOLDIRS[@]}")
 GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$BASE_SHA" "$MERGED" -- "${DP[@]}") || die "git diff failed"
 if [ -n "$GUARD_DIFF" ]; then
   n=$(printf '%s\n' "$GUARD_DIFF" | grep -c .)
@@ -219,6 +221,15 @@ guard_intact() {
   differs "$EXP_HOOKS" "$(guard_state "$GUARD" .githooks)" || { echo "    (the checks extracted from $BASE were rewritten)"; return 1; }
   differs "$EXP_ALL" "$(guard_state "$COPY" "${GP[@]}")"
 }
+# On a case-insensitive disk a committed .VENV is .venv to the gates, and the
+# guard diff, which compares names exactly, never saw it.
+for d in "${TOOLDIRS[@]}"; do
+  if { [ -e "$COPY/$d" ] || [ -L "$COPY/$d" ]; } && [ -z "$(cg ls-tree "$BASE_SHA" -- "$d")" ]; then
+    echo "gate-result: the copy has a $d that $BASE does not: the result commits a tool directory under another spelling"
+    REASONS+=("the result carries a tool directory")
+    verdict
+  fi
+done
 if ! guard_intact; then
   echo "gate-result: the guard files above could not be written as they are on $BASE"
   REASONS+=("guard files could not be written as on the base")
