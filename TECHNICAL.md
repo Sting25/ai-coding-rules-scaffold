@@ -100,7 +100,8 @@ reason beginning `disabled:`, which records a decision made in `.scaffold.toml`
 (`scaffold-audit` prints it in the same job). A project can ask for the CI
 rule locally: `[gates] missing-tool = "error"` in `.scaffold.toml` makes the
 hook block when a gate could not run and print the install command, except for
-a tool the project never asked for (a `package.json` with no eslint in it).
+a tool the project never asked for (eslint with no config file, no `eslint`
+key in `package.json` and no lockfile entry).
 `.githooks/lib/tool-preflight` lists every tool the installed gates need, and
 whether each is present and at or above the oldest version the gate was
 measured to work with; `[tools.min]` changes a minimum. The setting is a

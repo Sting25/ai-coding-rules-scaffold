@@ -67,7 +67,7 @@ tp_mode() { printf '[gates]\nmissing-tool = "%s"\n%s' "$2" "${3:-}" >"$1/.scaffo
 
 if [ "$TP_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no tool can be forced to missing"
-  SKIP=$((SKIP + 91))
+  SKIP=$((SKIP + 94))
 else
 
 TP_PF=.githooks/lib/tool-preflight
@@ -245,6 +245,20 @@ printf '#!/bin/sh\necho skip\nexit 1\n' >"$TP/.githooks/lib/scaffold-config"
 printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
 tp_commit "$TP" - "feat: add m, scaffold-config answers then fails"
 tp_expect "a reader that answers and then exits non-zero is not believed" 1 'mentions missing-tool but \.githooks/lib/scaffold-config could not read it'
+# A broken reader refuses only when the file really sets the key: the word in a path is not that.
+printf '[rules.size]\nexclude = [\n  "docs/missing-tool.md",\n]\n' >"$TP/.scaffold.toml"
+printf '#!/bin/sh\nexit 1\n' >"$TP/.githooks/lib/scaffold-config"
+tp_run "$TP" "$TP_NEW" "$SCAFFOLD_DIR/scaffold-doctor.sh"
+tp_lacks "broken reader, the word only in a path: the doctor reports no missing-tool gap" 'mentions missing-tool'
+printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
+tp_commit "$TP" "$TP_NEW" "feat: add m, broken reader, the word only in a path"
+tp_expect "broken reader, the word only in a path: the commit is not refused" 0
+git -C "$TP" reset --quiet --hard HEAD~1
+# The hook, the reader and the doctor each carry the pattern for "the file sets the key": one literal, three places.
+tp_pat() { grep -o '"\^\[\[:space:\]\]\*(\[^#=:\]\*missing[^ ]*' "$SCAFFOLD_DIR/$1" | head -n 1; }
+tp_p1=$(tp_pat githooks/pre-commit.template); tp_p2=$(tp_pat githooks/lib/scaffold-config.template); tp_p3=$(tp_pat scaffold-doctor-checks.sh)
+if [ -n "$tp_p1" ] && [ "$tp_p1" = "$tp_p2" ] && [ "$tp_p1" = "$tp_p3" ]; then tp_ok "the hook, the reader and the doctor carry the same missing-tool pattern"
+else printf 'hook:   %s\nreader: %s\ndoctor: %s\n' "$tp_p1" "$tp_p2" "$tp_p3" >"$HOOK_OUT"; tp_bad "the hook, the reader and the doctor carry the same missing-tool pattern"; fi
 git -C "$TP" reset --quiet --hard HEAD; rm -f "$TP/.scaffold.toml"
 
 # "Declared" means asked for or installed, never merely mentioned (real

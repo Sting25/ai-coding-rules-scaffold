@@ -14,8 +14,9 @@ versioning follows [SemVer](https://semver.org/).
   - `.scaffold.toml` `[gates] missing-tool = "error"` makes the pre-commit hook
     block when a gate could not run, and print the install command for the
     missing tool. A rule disabled in `.scaffold.toml` and a tool the project
-    never asked for (a `package.json` that does not mention eslint, a
-    `composer.json` without a coding-standard package) still do not block.
+    never asked for still do not block: eslint with no config file, no
+    `eslint` key in `package.json` and no lockfile entry, or phpcs with no
+    ruleset and no coding-standard package in `composer.json`.
     An unrecognised value is reported and treated as `"error"`.
   - New `githooks/lib/tool-preflight.template`, installed as
     `.githooks/lib/tool-preflight`. It lists each tool the installed gates
