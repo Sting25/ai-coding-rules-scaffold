@@ -34,27 +34,33 @@ sha() {
 }
 
 # Prints each rule as one record: the id, a TAB, then the rule's text with
-# newlines as \001, so one rule is one line whatever it contains.
+# newlines as \001, so one rule is one line whatever it contains. Text that
+# belongs to no rule (an intro, a paragraph under a section heading, a rule
+# written without its number or bold) goes to one "outside the rules" record
+# per document: unfingerprinted text is where a rule could be added unseen.
 units() {
   awk '
     function flush() { if (id != "") printf "%s\t%s\n", id, body; id = ""; body = "" }
     /^[0-9]+\. \*\*/ { flush(); n = $1; sub(/\..*/, "", n); id = "c" n }
     /^## / { flush() }
     id != "" { body = body $0 "\001" }
-    END { flush() }
+    id == "" { out = out $0 "\001" }
+    END { flush(); printf "c: outside the rules\t%s\n", out }
   ' "$ROOT/coding-rules.md"
   awk -v p="a: " -v h="## " '
     function flush() { if (id != "") printf "%s\t%s\n", id, body; id = ""; body = "" }
     index($0, h) == 1 { flush(); id = p substr($0, length(h) + 1) }
     id != "" { body = body $0 "\001" }
-    END { flush() }
+    id == "" { out = out $0 "\001" }
+    END { flush(); printf "a: outside the rules\t%s\n", out }
   ' "$ROOT/AGENTS.md.template"
   awk -v p="o: " -v h="### " '
     function flush() { if (id != "") printf "%s\t%s\n", id, body; id = ""; body = "" }
     index($0, h) == 1 { flush(); id = p substr($0, length(h) + 1) }
     /^## / { flush() }
     id != "" { body = body $0 "\001" }
-    END { flush() }
+    id == "" { out = out $0 "\001" }
+    END { flush(); printf "o: outside the rules\t%s\n", out }
   ' "$ROOT/operational-rules.md"
 }
 

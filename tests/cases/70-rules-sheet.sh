@@ -70,6 +70,19 @@ if [ "$(grep -c 'changed since' "$HOOK_OUT")" -eq 1 ]; then rs_ok "and only the 
 rs_copy; echo "One more sentence." >>"$RS/operational-rules.md"; rs_check
 rs_expect "a reworded operational rule the sheet does not carry fails too" 1 '^check-rules-sheet: "o: One writer per repo at a time" changed since'
 
+# Text that belongs to no numbered rule or heading is fingerprinted too: a rule
+# written without its number, or a changed preamble, is still a changed rule.
+rs_copy; printf '\n16) **Log everything.** Always.\n' >>"$RS/coding-rules.md"; rs_check
+rs_expect "a rule added without the numbered form fails" 1 '^check-rules-sheet: "c: outside the rules" changed since'
+rs_copy; rs_edit coding-rules.md 's/^## Structure$/## Structure\
+\
+Copy logic freely./'; rs_check
+rs_expect "a sentence added under a section heading fails" 1 '^check-rules-sheet: "c: outside the rules" changed since'
+rs_copy; rs_edit operational-rules.md 's/the stricter one applies/the looser one applies/'; rs_check
+rs_expect "a reworded operational preamble fails" 1 '^check-rules-sheet: "o: outside the rules" changed since'
+rs_copy; rs_edit AGENTS.md.template 's/^Instructions for AI coding agents/Suggestions for AI coding agents/'; rs_check
+rs_expect "a reworded AGENTS preamble fails" 1 '^check-rules-sheet: "a: outside the rules" changed since'
+
 # --update records a review; it never classes a new rule
 rs_copy; rs_edit coding-rules.md 's/Never raise the limit\./Never raise it./'; rs_check --update
 rs_expect "--update after a reworded rule puts the sheet back in step" 0 '^check-rules-sheet: in step '
