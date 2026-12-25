@@ -155,6 +155,12 @@ elif [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/
   gap "lib/run-gates was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable" \
       "re-run install.sh to restore it"
 fi
+# lib/tool-detect holds the tests the hook sources; without it the hook refuses
+# every commit that reaches the linters. Held only where the hook sources it.
+if [ -f .githooks/pre-commit ] && grep -q 'tool-detect' .githooks/pre-commit && [ ! -r .githooks/lib/tool-detect ]; then
+  gap "lib/tool-detect is missing: the hook refuses every commit (it says so), and run-gates and tool-preflight cannot run" \
+      "re-run install.sh, or copy githooks/lib/tool-detect.template to .githooks/lib/tool-detect"
+fi
 # tool-preflight (#285) is what the Tools section below runs; same rule.
 if [ ! -x .githooks/lib/tool-preflight ] && [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/tool-preflight\$" .githooks/.scaffold-manifest; then
   gap "lib/tool-preflight was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable: nothing reports a missing or too-old gate tool" \
@@ -238,10 +244,15 @@ prettier_config_present() {
 # that cannot run must block, so the same line is a GAP. A tool that is fine is
 # printed but not counted as a running check.
 doctor_tools() {
-  local st tool rest mode=""
+  local st tool rest mode="" out rc=0
   [ -x .githooks/lib/tool-preflight ] || return 0
   section "tools the installed gates need (.githooks/lib/tool-preflight)"
-  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config get gates missing-tool 2>/dev/null || true)
+  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config missing-tool 2>/dev/null || true)
+  out=$(.githooks/lib/tool-preflight 2>&1) || rc=$?
+  if [ "$rc" -ge 2 ]; then
+    gap "lib/tool-preflight could not run (exit $rc): ${out%%$'\n'*}" "re-run install.sh"
+    return 0
+  fi
   while read -r st tool rest; do
     case $st in
       ok) [ "$QUIET" -eq 1 ] || echo "  ✓ $tool $rest" ;;
@@ -250,7 +261,7 @@ doctor_tools() {
         else note "$tool is $st: $rest"; fi ;;
     esac
   done <<EOF_TOOLS
-$(.githooks/lib/tool-preflight 2>/dev/null || true)
+$out
 EOF_TOOLS
   if [ "$mode" = error ]; then
     ok "fail-closed mode is on (.scaffold.toml [gates] missing-tool = \"error\"): a gate that cannot run blocks the commit"

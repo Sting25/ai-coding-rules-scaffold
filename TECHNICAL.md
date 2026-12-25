@@ -103,7 +103,10 @@ hook block when a gate could not run and print the install command, except for
 a tool the project never asked for (a `package.json` with no eslint in it).
 `.githooks/lib/tool-preflight` lists every tool the installed gates need, and
 whether each is present and at or above the oldest version the gate was
-measured to work with; `[tools.min]` changes a minimum. The `tsc` run is the exception to
+measured to work with; `[tools.min]` changes a minimum. The setting is a
+committed file, so a commit can turn it off and the diff shows it; where the
+committer must not be able to, set `SCAFFOLD_GATE_STRICT=1` in that machine's
+environment, which no file in the repository switches off. The `tsc` run is the exception to
 "fires at commit time as a failure": it is project-wide, so locally it only
 WARNS (output printed, commit allowed) and `lint.yml` fails the PR on it. Set
 `[rules.tsc]` `severity = "error"` in `.scaffold.toml` to block the commit.

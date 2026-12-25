@@ -127,6 +127,11 @@
 # with the install command in the message. A rule disabled above, and a tool
 # this project never asked for, still do not block.
 # `.githooks/lib/tool-preflight` lists every tool the installed gates need.
+# The values are "error" and "skip" (the default); anything else is reported
+# and treated as "error". This file is committed, so a commit that turns the
+# mode off shows in its diff. Where the committer must not be able to do that,
+# set SCAFFOLD_GATE_STRICT=1 in that machine's environment instead: it fails
+# every gate that could not run and no file in the repository switches it off.
 #
 # [gates]
 # missing-tool = "error"

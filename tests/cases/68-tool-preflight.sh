@@ -67,7 +67,7 @@ tp_mode() { printf '[gates]\nmissing-tool = "%s"\n%s' "$2" "${3:-}" >"$1/.scaffo
 
 if [ "$TP_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH, so no tool can be forced to missing"
-  SKIP=$((SKIP + 49))
+  SKIP=$((SKIP + 70))
 else
 
 TP_PF=.githooks/lib/tool-preflight
@@ -179,10 +179,51 @@ tp_expect "mode on: a missing ruff blocks the commit and names the install comma
   '\[gates\] missing-tool = "error": a gate that could not run blocks the commit' '^  ruff: install it with: pip install ruff$' 'Pre-commit failed'
 if [ -z "$(git -C "$TP" log --oneline --grep 'add e, ruff missing' | head -n 1)" ]; then tp_ok "mode on: no commit was created"
 else echo "the refused commit exists" >"$HOOK_OUT"; tp_bad "mode on: no commit was created"; fi
+tp_mode "$TP" error
 printf 'def j() -> int:\n    return 5\n' >"$TP/e.py"
 tp_commit "$TP" "$TP_NEW" "feat: add e, ruff present, mode on"
 tp_expect "mode on: with ruff installed the same commit passes" 0
 tp_lacks "mode on: a passing commit prints no fail-closed message" 'missing-tool'
+# Other valid spellings of the setting turn the mode on too; a near miss is
+# named, never silently off.
+tp_n=0
+for tp_cfg in "[gates]\nmissing-tool = 'error'\n" 'gates.missing-tool = "error"\n' "[gates]\n'missing-tool' = \"error\"\n" \
+              '\357\273\277[gates]\nmissing-tool = "error"\n' '[gates]\r\nmissing-tool = "ERROR"  # why\r\n'; do
+  tp_n=$((tp_n + 1))
+  # shellcheck disable=SC2059  # the config text carries its own escapes
+  printf "$tp_cfg" >"$TP/.scaffold.toml"; printf 'def k() -> int:\n    return %s\n' "$tp_n" >"$TP/k$tp_n.py"
+  tp_commit "$TP" - "feat: add k$tp_n, ruff missing, spelling $tp_n"
+  tp_expect "mode on, spelling $tp_n (single quotes, dotted key, quoted key, byte-order mark, CRLF and upper case)" 1 '^  ruff: install it with: pip install ruff$'
+done
+tp_mode "$TP" true
+printf 'def l() -> int:\n    return 1\n' >"$TP/l.py"
+tp_commit "$TP" - "feat: add l, ruff missing, unrecognised value"
+tp_expect "an unrecognised value is named and counts as \"error\"" 1 'missing-tool = "true" is not "error" or "skip"; treating it as "error"' '^  ruff: install it with'
+printf '[gates]\nmissing_tool = "error"\n' >"$TP/.scaffold.toml"
+printf 'def l() -> int:\n    return 1\n' >"$TP/l.py"
+tp_commit "$TP" - "feat: add l, ruff missing, misspelt key"
+tp_expect "a misspelt key in [gates] is named on every commit" 0 '\[gates\] has an unknown key \(missing_tool\)'
+# The setting is present and its reader cannot run: refuse, do not fall back to off.
+tp_mode "$TP" error
+chmod -x "$TP/.githooks/lib/scaffold-config"
+printf 'def m() -> int:\n    return 1\n' >"$TP/m.py"
+tp_commit "$TP" - "feat: add m, scaffold-config not executable"
+tp_expect "mode set but lib/scaffold-config cannot run: the commit is refused" 1 'sets missing-tool but \.githooks/lib/scaffold-config is missing or not executable'
+chmod +x "$TP/.githooks/lib/scaffold-config"; git -C "$TP" reset --quiet --hard HEAD; rm -f "$TP/.scaffold.toml"
+
+# A tool that is on disk but cannot run is not ok; stderr noise is not a version.
+TP_DEAD=$(mktemp -d); tp_tool "$TP_DEAD" pytest "pytest 9.1.1"
+printf '#!/bin/sh\necho "Segmentation fault: 11" >&2\nexit 139\n' >"$TP_DEAD/ruff"; chmod +x "$TP_DEAD/ruff"
+tp_run "$TP" "$TP_DEAD" "$TP_PF"
+tp_expect "a tool whose version command fails is missing (does not run), never ok" 1 '^missing +ruff +found at .*does not run'
+printf '#!/bin/sh\necho "warning: config 9 deprecated" >&2\necho "ruff 0.7.0"\nexit 0\n' >"$TP_DEAD/ruff"
+tp_run "$TP" "$TP_DEAD" "$TP_PF"
+tp_expect "a number on stderr is not read as the version" 1 '^too-old +ruff +0\.7\.0 found'
+printf '#!/usr/bin/env python3\n' >"$TP/.githooks/lib/check-red-green"
+tp_run "$TP" "$TP_NEW" "$TP_PF"
+tp_expect "an installed test-guard check needs python3" 1 '^missing +python3 '
+rm -f "$TP/.githooks/lib/check-red-green"
+
 # --- fail-closed mode: JS, TS, PHP and gitleaks; declared and undeclared -----
 fixture_repo TJ
 fixture_install "$TJ" --shell --no-verify
@@ -226,6 +267,36 @@ printf '<?php echo 3;\n' >"$TJ/c.php"
 tp_commit "$TJ" - "feat: php file, php not installed"
 tp_expect "mode on: a missing php blocks" 1 '^  php: install it with: '
 
+# More ways a project declares eslint or phpcs: each one makes a missing tool block.
+tp_decl() {  # <description> <want hint for> ; the fixture files are already in place
+  printf 'export const n = %s;\n' "$RANDOM" >"$TJ/n.js"; printf '<?php echo %s;\n' "$RANDOM" >"$TJ/n.php"
+  tp_commit "$TJ" "$TP_NODE" "feat: $1"
+  tp_expect "mode on: $1 blocks" 1 "^  $2: install it with: "
+}
+printf '{ "root": true }\n' >"$TJ/.eslintrc.json"; tp_decl "a legacy .eslintrc.json, eslint missing" eslint
+printf 'eslint@^9.35.0:\n  version "9.35.0"\n' >"$TJ/yarn.lock"; tp_decl "eslint in yarn.lock, eslint missing" eslint
+printf '{ "name": "x", "scripts": { "lint": "eslint ." } }\n' >"$TJ/package.json"; tp_decl "an eslint script in package.json, eslint missing" eslint
+printf '<ruleset name="x"/>\n' >"$TJ/.phpcs.xml"; tp_decl "a .phpcs.xml ruleset, phpcs missing" phpcs
+# node itself missing, and package.json carries a prettier setting only node can read.
+printf '{ "name": "x", "prettier": { "semi": true } }\n' >"$TJ/package.json"; printf 'export const p = 1;\n' >"$TJ/p.js"
+tp_commit "$TJ" - "feat: prettier key in package.json, node missing, mode on"
+tp_expect "mode on: node missing with a package.json prettier setting blocks" 1 'gate=node skipped' '^  node: install it with: '
+rm -f "$TJ/.scaffold.toml"
+printf '{ "name": "x", "prettier": { "semi": true } }\n' >"$TJ/package.json"; printf 'export const p = 1;\n' >"$TJ/p.js"
+tp_commit "$TJ" - "feat: prettier key in package.json, node missing, mode off"
+tp_expect "mode off: the same commit is allowed, as before" 0
+tp_lacks "mode off: and says nothing about node" 'node not installed'
+git -C "$TJ" checkout --quiet HEAD~1 -- .scaffold.toml 2>/dev/null || tp_mode "$TJ" error
+# An eslint that is installed without being declared still runs in run-gates, so its minimum applies.
+TP_ES=$(mktemp -d)
+# shellcheck disable=SC2016  # the stub expands $1 when it runs, not here
+printf '#!/bin/sh\ncase "$1" in --version) echo v22.0.0 ;; -p) echo 8.0.0 ;; esac\nexit 0\n' >"$TP_ES/node"; chmod +x "$TP_ES/node"
+tp_tool "$TP_ES" npx "11.0.0"; tp_tool "$TP_ES" php "PHP 8.3.0 (cli)"
+printf '{ "name": "x" }\n' >"$TJ/package.json"
+tp_run "$TJ" "$TP_ES" "$TP_PF"
+tp_expect "an installed eslint nothing declares is still held to its minimum" 1 '^too-old +eslint +8\.0\.0 found.*needs >= 9\.35\.0'
+git -C "$TJ" reset --quiet --hard HEAD
+
 fixture_repo TG
 fixture_install "$TG" --shell --gitleaks-hook --no-verify
 tp_commit "$TG" - "chore: install scaffold, gitleaks missing, mode off"
@@ -250,7 +321,11 @@ rm -f "$TP/.githooks/lib/tool-detect"
 printf 'y\n' >"$TP/note2.txt"
 tp_commit "$TP" "$TP_NEW" "docs: note2, tool-detect deleted"
 tp_expect "the hook refuses with a clear message when lib/tool-detect is missing" 1 'lib/tool-detect is missing; re-run install\.sh'
+rm -f "$TP/.githooks/lib/tool-detect"  # the refused commit's reset restored it
+tp_run "$TP" "$TP_NEW" "$SCAFFOLD_DIR/scaffold-doctor.sh"
+tp_expect "the doctor reports the missing lib/tool-detect as a gap" 1 'lib/tool-detect is missing: the hook refuses every commit'
+tp_expect "the doctor reports a preflight that could not run as a gap, not an empty section" 1 'lib/tool-preflight could not run \(exit 2\)'
 
-rm -rf "$TP_NEW" "$TP_OLD" "$TP_TEN" "$TP_MUTE" "$TP_MM" "$TP_NODE" "$TP_GL" "$TP_NOGIT"
+rm -rf "$TP_NEW" "$TP_OLD" "$TP_TEN" "$TP_MUTE" "$TP_MM" "$TP_NODE" "$TP_GL" "$TP_NOGIT" "$TP_DEAD" "$TP_ES"
 fi
 rm -rf "$TP_B"

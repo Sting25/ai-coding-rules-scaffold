@@ -205,9 +205,16 @@ FAILED=0; unset RL_RULE RL_FILE
 # kept for other tooling is not a request for eslint): skip_undeclared below.
 # With the variable already set in the environment nothing here applies.
 FAIL_CLOSED=0; FC_EXEMPT=" "
-if [ "${SCAFFOLD_GATE_STRICT:-}" != 1 ] && [ -x "$LIB/scaffold-config" ] \
-   && [ "$("$LIB/scaffold-config" get gates missing-tool 2>/dev/null || true)" = error ]; then
-  FAIL_CLOSED=1; export SCAFFOLD_GATE_STRICT=1
+if [ "${SCAFFOLD_GATE_STRICT:-}" != 1 ]; then
+  if [ -x "$LIB/scaffold-config" ]; then
+    [ "$("$LIB/scaffold-config" missing-tool || true)" != error ] || FAIL_CLOSED=1
+  elif grep -qsE '^[^#]*missing-tool' .scaffold.toml; then
+    # The setting is there and its reader is not: refusing is the only answer
+    # that does not quietly turn the mode off.
+    echo "error: .scaffold.toml sets missing-tool but .githooks/lib/scaffold-config is missing or not executable, so the setting cannot be read; re-run install.sh (or chmod +x it)" >&2
+    exit 1
+  fi
+  [ "$FAIL_CLOSED" -eq 0 ] || export SCAFFOLD_GATE_STRICT=1
 fi
 skip_undeclared() {
   if [ "$FAIL_CLOSED" -eq 1 ]; then
@@ -335,6 +342,12 @@ if [ ${#STAGED_JS[@]} -gt 0 ] && prettier_config_present; then
   else
     "$GS" prettier skipped 0 "prettier not installed in this project's node_modules (run npm install); CI's lint job is the authoritative gate" || FAILED=1
   fi
+elif [ "$FAIL_CLOSED" -eq 1 ] && [ ${#STAGED_JS[@]} -gt 0 ] && [ -f package.json ] \
+     && ! command -v node >/dev/null 2>&1 && grep -q '"prettier"' package.json; then
+  # Without node the package.json "prettier" key cannot be read, so the test
+  # above says "not a prettier project". Fail-closed mode does not take that
+  # as an answer (the default path stays silent, as it always was).
+  "$GS" node skipped 0 "node not installed, so package.json's prettier setting cannot be read" || FAILED=1
 fi
 
 # Type-check with tsc when a tsconfig.json exists and TypeScript is installed.

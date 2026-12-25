@@ -223,7 +223,8 @@ if [ ! -f "$CONFIG" ]; then
     size-cap)   exit 0 ;;
     rule-state) if [ "${3:-}" = warn ]; then echo "warn"; else echo "error"; fi; exit 0 ;;
     rule-excludes|rule-linter-dedupe|get) exit 0 ;;
-    *)          echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2; exit 2 ;;
+    missing-tool) echo skip; exit 0 ;;
+    *)          echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|missing-tool|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2; exit 2 ;;
   esac
 fi
 
@@ -339,26 +340,56 @@ case "$cmd" in
     # get <section> <key>: the value of one key in one table ([gates],
     # [tools.min]), unquoted; nothing when it is unset. Last assignment wins.
     [ -n "${2:-}" ] && [ -n "${3:-}" ] || exit 0
-    awk -v want="$2" -v wkey="$3" '
+    # LC_ALL=C: the byte-order mark is matched as bytes.
+    LC_ALL=C awk -v want="$2" -v wkey="$3" '
       function trim(s){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); return s }
-      function unq(s){ if (s ~ /^".*"$/) s=substr(s,2,length(s)-2); return s }
+      function unq(s){ if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s=substr(s,2,length(s)-2); return s }
       {
-        line=$0; sub(/\r$/,"",line); t=trim(line)
+        line=$0; sub(/\r$/,"",line)
+        if (NR==1) sub(/^\357\273\277/,"",line)   # a UTF-8 byte-order mark
+        t=trim(line)
         if (t=="" || t ~ /^#/) next
-        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); insec=(trim(sec)==want); next }
-        if (!insec) next
+        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); sec=trim(sec); next }
         eq=index(t,"="); if (eq==0) next
-        if (unq(trim(substr(t,1,eq-1)))!=wkey) next
+        key=unq(trim(substr(t,1,eq-1)))
+        # [gates] then key, or the dotted form gates.key before any table
+        if (!((sec==want && key==wkey) || (sec=="" && key==want "." wkey))) next
         val=trim(substr(t,eq+1))
-        if (val ~ /^"/) { val=substr(val,2); sub(/".*$/,"",val) } else { sub(/[ \t]*#.*$/,"",val) }
+        if (val ~ /^"/) { val=substr(val,2); sub(/".*$/,"",val) }
+        else if (val ~ /^\047/) { val=substr(val,2); sub(/\047.*$/,"",val) }
+        else { sub(/[ \t]*#.*$/,"",val) }
         out=val; found=1
       }
       END { if (found) print out }
     ' "$CONFIG"
     ;;
 
+  missing-tool)
+    # The local fail-closed switch, [gates] missing-tool (#285): prints `error`
+    # (a gate that could not run blocks the commit) or `skip` (the default).
+    # Decided HERE so the hook and the doctor cannot read it differently. A
+    # value that is neither is a typo in a setting someone meant to turn on,
+    # so it counts as `error` and is named on stderr; so is an unknown key in
+    # [gates], which is how `missing_tool` would otherwise switch nothing on.
+    mt=$("$BASH" "$0" get gates missing-tool) || { echo "scaffold-config: could not read [gates] missing-tool; treating it as \"error\"" >&2; echo error; exit 0; }
+    unknown=$(LC_ALL=C awk '
+      function trim(s){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); return s }
+      { t=$0; sub(/\r$/,"",t); if (NR==1) sub(/^\357\273\277/,"",t); t=trim(t)
+        if (t=="" || t ~ /^#/) next
+        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); sec=trim(sec); next }
+        eq=index(t,"="); if (eq==0 || sec!="gates") next
+        k=trim(substr(t,1,eq-1)); gsub(/["\047]/,"",k)
+        if (k!="missing-tool") print k }' "$CONFIG")
+    [ -z "$unknown" ] || echo "scaffold-config: .scaffold.toml [gates] has an unknown key (${unknown//$'\n'/, }); the only key is missing-tool" >&2
+    case $(printf '%s' "$mt" | tr '[:upper:]' '[:lower:]') in
+      error) echo error ;;
+      ''|skip|warn|off|false) echo skip ;;
+      *) echo "scaffold-config: .scaffold.toml [gates] missing-tool = \"$mt\" is not \"error\" or \"skip\"; treating it as \"error\"" >&2; echo error ;;
+    esac
+    ;;
+
   *)
-    echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2
+    echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|missing-tool|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2
     exit 2
     ;;
 esac

@@ -50,14 +50,15 @@ LIB="$(cd "$_sd" && pwd)"
 #   node 20.16      only where a check-*-ts twin is installed: they load
 #                   built-ins through process.getBuiltinModule
 # No minimum: zizmor (every release back to 0.8.0, the oldest published,
-# accepts the flags), diff-cover (works back to 0.7.3, and has no --version
-# before 2.2.0), pytest, pytest-cov, prettier, TypeScript, vitest, php, phpcs
+# accepts the flags), diff-cover (works back to 0.7.3, but has no --version
+# before 2.2.0, so anything older is reported as not running), pytest, python3, pytest-cov, prettier, TypeScript, vitest, php, phpcs
 # (no version-specific flag is used; not bisected).
 tool_row() {
   T_OP=""; T_VER=""; T_HINT=""
   case $1 in
     ruff)        T_OP=">="; T_VER="0.8.0"; T_HINT="pip install ruff" ;;
     pytest)      T_HINT="pip install pytest" ;;
+    python3)     T_HINT="https://www.python.org/downloads/ (or your version manager)" ;;
     pytest-cov)  T_HINT="pip install pytest-cov" ;;
     diff-cover)  T_HINT="pip install diff-cover" ;;
     mutmut)      T_OP="="; T_VER="3.7.0"; T_HINT="pip install mutmut==3.7.0" ;;
@@ -124,7 +125,10 @@ line() {
   if [ "$1" = ok ]; then N_OK=$((N_OK + 1)); else N_BAD=$((N_BAD + 1)); fi
 }
 
-# check <tool> <found 0|1> <version banner> <where>: print the tool's line.
+# check <tool> <found 0|1|2> <version banner> <where>: print the tool's line.
+# found=2: the file is there but its version command failed (a dead shebang, a
+# version-manager shim with nothing behind it, a crash): the gate cannot run it
+# either, so it is reported as missing, never as ok.
 check() {
   local tool=$1 found=$2 v ov where=${4:-}
   v=$(ver_of "${3:-}")
@@ -138,7 +142,9 @@ check() {
       *) T_OP=">="; T_VER=$ov ;;
     esac
   fi
-  if [ "$found" -ne 1 ]; then
+  if [ "$found" -eq 2 ]; then
+    line missing "$tool" "found${where:+ at $where}, but it does not run (its version command failed); install it with: $T_HINT"
+  elif [ "$found" -ne 1 ]; then
     line missing "$tool" "${T_OP:+needs $T_OP $T_VER; }install it with: $T_HINT"
   elif [ -z "$T_OP" ]; then
     line ok "$tool" "${v:-version not read}${where:+ ($where)}"
@@ -154,9 +160,17 @@ check() {
 }
 
 # check_py <tool>: resolved the way the gates resolve it (lib/py-tool).
+# banner <cmd...>: BANNER is the command's stdout (stderr carries warnings
+# with numbers of their own), BANNER_OK 1 only when it exited 0.
+banner() {
+  BANNER_OK=1
+  BANNER=$("$@" 2>/dev/null </dev/null) || BANNER_OK=2
+  BANNER=$(printf '%s\n' "$BANNER" | sed -n 1p)
+}
 check_py() {
   if py_tool "$1" 2>/dev/null; then
-    check "$1" 1 "$("${PY_TOOL_CMD[@]}" --version 2>&1 </dev/null | sed -n 1p)" "${PY_TOOL_SRC:-}"
+    banner "${PY_TOOL_CMD[@]}" --version
+    check "$1" "$BANNER_OK" "$BANNER" "${PY_TOOL_SRC:-}"
   else
     check "$1" 0 "" ""
   fi
@@ -174,7 +188,8 @@ check_cmd() {
   local tool=$1
   shift
   if command -v "$tool" >/dev/null 2>&1; then
-    check "$tool" 1 "$("$tool" "$@" 2>&1 </dev/null | sed -n 1p)" "$(command -v "$tool")"
+    banner "$tool" "$@"
+    check "$tool" "$BANNER_OK" "$BANNER" "$(command -v "$tool")"
   else
     check "$tool" 0 "" ""
   fi
@@ -200,12 +215,15 @@ if python_project; then
     ! command -v python3 >/dev/null 2>&1 || MM=$(python3 -c "import importlib.metadata as m; print(m.version('mutmut'))" 2>/dev/null </dev/null || true)
     if [ -n "$MM" ]; then check mutmut 1 "$MM" "python3"; else check mutmut 0 "" ""; fi
   fi
+  # The test-guard checks are python3 scripts (run-gates: "python3 is not installed").
+  if [ -f "$LIB/check-red-green" ] || [ -f "$LIB/check-mutation-diff" ]; then check_cmd python3 --version; fi
 fi
 [ "$COVERAGE" -eq 0 ] || check_py diff-cover
 
 # --- JavaScript and TypeScript -----------------------------------------------
 NEED_ESLINT=0; NEED_PRETTIER=0; NEED_TSC=0; NEED_VITEST=0; NEED_NODE=0
-if eslint_declared && tracked '*.ts' '*.tsx' '*.js' '*.jsx' '*.cjs' '*.mjs' '*.vue'; then NEED_ESLINT=1; fi
+# run-gates runs an eslint that is installed even when nothing declares it.
+if { eslint_declared || js_tool_installed eslint; } && tracked '*.ts' '*.tsx' '*.js' '*.jsx' '*.cjs' '*.mjs' '*.vue'; then NEED_ESLINT=1; fi
 if prettier_config_present; then NEED_PRETTIER=1; fi
 if [ -f tsconfig.json ] && [ "$(cfg rule-state tsc warn)" != disabled ]; then NEED_TSC=1; fi
 if vitest_declared; then NEED_VITEST=1; fi
@@ -232,7 +250,8 @@ if tracked '*.php' '*.phtml'; then
   check_cmd php --version
   if phpcs_declared || [ -x vendor/bin/phpcs ]; then
     if [ -x vendor/bin/phpcs ]; then
-      check phpcs 1 "$(./vendor/bin/phpcs --version 2>&1 </dev/null | sed -n 1p)" vendor/bin/phpcs
+      banner ./vendor/bin/phpcs --version
+      check phpcs "$BANNER_OK" "$BANNER" vendor/bin/phpcs
     else
       check_cmd phpcs --version
     fi

@@ -50,19 +50,30 @@ prettier_config_present() {
   return 1
 }
 
-# Does this project ask for eslint? A config file, an eslint or eslintConfig
-# key in package.json, or eslint in the lockfile (which covers a transitive
-# install). A package.json kept for other tooling is not an eslint project.
+# Does this project ask for eslint? A config file (flat or legacy), an eslint
+# or eslintConfig key or an eslint script in package.json, or eslint in a
+# lockfile (npm, yarn or pnpm; a lockfile covers a transitive install). A
+# package.json kept for other tooling is not an eslint project. Not seen: an
+# eslint declared only inside a workspace package with no root lockfile.
 eslint_declared() {
-  [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
-    || { [ -f package.json ] && grep -qE '"eslint(Config)?"[[:space:]]*:' package.json; } \
-    || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; }
+  local c
+  for c in eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts \
+           eslint.config.mts eslint.config.cts .eslintrc .eslintrc.js .eslintrc.cjs \
+           .eslintrc.json .eslintrc.yaml .eslintrc.yml; do
+    if [ -f "$c" ]; then return 0; fi
+  done
+  grep -qsE '"eslint(Config)?"[[:space:]]*:|:[[:space:]]*"([^"]*[ &;|])?eslint[ "]' package.json \
+    || grep -qs '"node_modules/eslint"' package-lock.json \
+    || grep -qsE '^"?eslint@' yarn.lock \
+    || grep -qsE "(^|[[:space:]/'\"])eslint[@:]" pnpm-lock.yaml
 }
 
-# Does this project ask for phpcs? A ruleset, or php_codesniffer in composer's
-# manifest or lockfile. A composer.json kept for other packages is not one.
+# Does this project ask for phpcs? A ruleset, or a coding-standard package in
+# composer's manifest or lockfile (php_codesniffer itself, or a standard such
+# as wpcs that pulls it in). A composer.json kept for other packages is not one.
 phpcs_declared() {
-  [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || grep -qs 'php_codesniffer' composer.json composer.lock
+  [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || [ -f .phpcs.xml ] || [ -f .phpcs.xml.dist ] \
+    || grep -qsE 'php_codesniffer|phpcs|wpcs|coding-standard' composer.json composer.lock
 }
 
 python_project() { [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.py ]; }

@@ -15,7 +15,9 @@ versioning follows [SemVer](https://semver.org/).
     block when a gate could not run, and print the install command for the
     missing tool. A rule disabled in `.scaffold.toml` and a tool the project
     never asked for (a `package.json` that does not mention eslint, a
-    `composer.json` without `php_codesniffer`) still do not block.
+    `composer.json` without a coding-standard package) still do not block.
+    A value other than `"error"` or `"skip"` is reported and treated as
+    `"error"`.
   - New `githooks/lib/tool-preflight.template`, installed as
     `.githooks/lib/tool-preflight`. It lists each tool the installed gates
     need as `ok`, `missing`, `too-old`, `wrong-version` (the two exact pins of
