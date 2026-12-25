@@ -114,7 +114,7 @@ TAG='\[(c[0-9]+|[ao]: [^]]+)\]'
 while read -r line; do
   [ -n "$line" ] || continue
   bad "this sheet line has no rule tag: $line"
-done < <(awk 'NF && !/^#/ { if (seen++) print }' "$SHEET" | grep -vE "$TAG" || true)
+done < <(awk 'NF && !/^#+ / { if (seen++) print }' "$SHEET" | grep -vE "$TAG" || true)
 # With every readable tag taken out, a bracket left over is a tag that would
 # otherwise count as no tag at all.
 while read -r line; do
