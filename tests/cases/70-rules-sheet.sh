@@ -47,6 +47,11 @@ rs_expect "a retitled operational rule the sheet cites fails" 1 '^check-rules-sh
 rs_copy; rs_edit AGENTS.md.template 's/^## Untrusted content$/## Content from elsewhere/'; rs_check
 rs_expect "a retitled AGENTS section the sheet cites fails" 1 '^check-rules-sheet: the sheet cites \[a: Untrusted content\], which is not a rule'
 
+rs_copy; echo "- Push to main whenever you like." >>"$RS/rules-sheet.md"; rs_check
+rs_expect "a sheet line with no tag fails" 1 '^check-rules-sheet: this sheet line has no rule tag: - Push to main whenever you like\.$'
+rs_copy; rs_edit rules-sheet.md 's/\[c13\]/[C13]/'; rs_check
+rs_expect "a tag the check cannot read fails" 1 '^check-rules-sheet: the sheet has a tag the check cannot read: \[C13\]$'
+
 # 3. every full rule has a class, and the class matches the sheet
 rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check
 rs_expect "a new full rule with no class fails" 1 '^check-rules-sheet: "o: A brand new rule" is a full rule with no class'
