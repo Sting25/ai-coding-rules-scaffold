@@ -107,16 +107,19 @@ while read -r ref; do
     || bad "the sheet cites [$ref], which is not a rule in the full documents (removed or retitled)"
 done <<<"$REFS"
 
-# A line with no tag is a rule the full documents may not hold, and a tag the
-# pattern above cannot read would otherwise count as no tag at all.
+# A line with no tag is a rule the full documents may not hold. Only headings
+# and the opening paragraph (which explains the tags) go without one.
+TAG='\[(c[0-9]+|[ao]: [^]]+)\]'
 while read -r line; do
   [ -n "$line" ] || continue
   bad "this sheet line has no rule tag: $line"
-done < <(grep -E '^- ' "$SHEET" | grep -vE '\[(c[0-9]+|[ao]: [^]]+)\]' || true)
-while read -r tag; do
-  [ -n "$tag" ] || continue
-  bad "the sheet has a tag the check cannot read: $tag"
-done < <(grep -oE '\[[^]]*\]' "$SHEET" | grep -vE '^\[(c[0-9]+|[ao]: [^]]+)\]$' || true)
+done < <(awk 'NF && !/^#/ { if (seen++) print }' "$SHEET" | grep -vE "$TAG" || true)
+# With every readable tag taken out, a bracket left over is a tag that would
+# otherwise count as no tag at all.
+while read -r line; do
+  [ -n "$line" ] || continue
+  bad "the sheet has a tag the check cannot read, in: $line"
+done < <(grep -E "$(printf '%s' "$TAG" | sed 's/^/(/; s/$/)|[][]/')" "$SHEET" | sed -E "s/$TAG//g" | grep -E '[][]' || true)
 
 while read -r fp id; do
   line=$(awk -v id="$id" '{ c = $1; f = $2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == id) print c " " f }' "$LOCK")

@@ -55,7 +55,13 @@ rs_expect "a retitled AGENTS section the sheet cites fails" 1 '^check-rules-shee
 rs_copy; echo "- Push to main whenever you like." >>"$RS/rules-sheet.md"; rs_check
 rs_expect "a sheet line with no tag fails" 1 '^check-rules-sheet: this sheet line has no rule tag: - Push to main whenever you like\.$'
 rs_copy; rs_edit rules-sheet.md 's/\[c13\]/[C13]/'; rs_check
-rs_expect "a tag the check cannot read fails" 1 '^check-rules-sheet: the sheet has a tag the check cannot read: \[C13\]$'
+rs_expect "a tag the check cannot read fails" 1 '^check-rules-sheet: the sheet has a tag the check cannot read, in: .*\[C13\]$'
+rs_copy; rs_edit rules-sheet.md 's/\[c13\]$/[c13] [c14/'; rs_check
+rs_expect "and so does a tag with no closing bracket" 1 '^check-rules-sheet: the sheet has a tag the check cannot read, in: .*\[c14$'
+for rs_form in '* Skip tests.' '  - Skip tests.' '1. Skip tests.' 'Skip tests.'; do
+  rs_copy; printf '\n%s\n' "$rs_form" >>"$RS/rules-sheet.md"; rs_check
+  rs_expect "an untagged rule written as \"$rs_form\" fails" 1 '^check-rules-sheet: this sheet line has no rule tag: .*Skip tests\.$'
+done
 
 # 3. every full rule has a class, and the class matches the sheet
 rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check
