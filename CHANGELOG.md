@@ -8,6 +8,18 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **A gate an orchestrator runs on a clean copy of an agent's result (#286).**
+  New `githooks/lib/gate-result.template`, installed as
+  `.githooks/lib/gate-result`. `gate-result <branch>` (or `--from <clone>`)
+  copies the committed result, puts the base branch's hooks, checks and
+  settings over it, and runs the base's `run-gates` there. It needs no
+  agent-specific configuration and gives one exit code: 0 accept, 1 reject,
+  2 could not judge. A result is rejected when a gate fails or did not run,
+  when it changes any file the installer wrote (named in a `guard` stage),
+  when it is not committed, when it adds no commits, or when a guard file was
+  rewritten while the gates ran. `--setup '<command>'` installs dependencies
+  in the copy first. It is not a sandbox, and a pass does not prove the
+  result's own tests are honest.
 - **Local fail-closed mode and a tool preflight (#285).** By default nothing
   changes: a gate whose tool is missing is still recorded as skipped and the
   commit is allowed. Two additions for machines with no CI behind the commit:

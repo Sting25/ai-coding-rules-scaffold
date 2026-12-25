@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# .githooks/lib/gate-result: judge an agent's committed result with the BASE
+# branch's checks on a clean copy (#286). Behaviour: TECHNICAL.md and
+# tests/cases/69-gate-result.sh. Exit 0 accept, 1 reject, 2 could not judge.
+#
+# Uses no file beside itself (everything comes from the base ref through git),
+# because the copy in the agent's tree may be the weakened one:
+#   git show origin/main:.githooks/lib/gate-result | bash -s -- <branch>
+#
+# Not a sandbox, and no proof the result's tests are honest: they are the
+# agent's code, running in the process whose exit code is the verdict.
+# bash 3.2-safe: no mapfile, no associative arrays.
+set -uo pipefail
+unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+
+usage() {
+  echo "usage: gate-result <branch-or-commit> [--base <ref>] [--setup '<command>'] [--keep] [--verbose]"
+  echo "       gate-result --from <path-to-a-clone> [--base <ref>] [--setup '<command>'] [--keep] [--verbose]"
+}
+die() { echo "gate-result: $1" >&2; exit 2; }
+REF=""; FROM=""; BASE_ARG=""; SETUP=""; KEEP=0; RG_ARGS=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --base) [ $# -ge 2 ] || die "--base needs a ref"; BASE_ARG=$2; shift 2 ;;
+    --from) [ $# -ge 2 ] || die "--from needs a path"; FROM=$2; shift 2 ;;
+    --setup) [ $# -ge 2 ] || die "--setup needs a command"; SETUP=$2; shift 2 ;;
+    --keep) KEEP=1; shift ;;
+    --verbose) RG_ARGS+=(--verbose); shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "gate-result: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+    *) [ -z "$REF" ] || die "one result at a time (got $REF and $1)"; REF=$1; shift ;;
+  esac
+done
+if [ -n "$REF" ] && [ -n "$FROM" ]; then die "give a branch or commit, or --from <path>, not both"; fi
+if [ -z "$REF" ] && [ -z "$FROM" ]; then usage >&2; exit 2; fi
+
+SRC=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+objects_of() { ( cd "$1" 2>/dev/null && cd "$(git rev-parse --git-path objects 2>/dev/null)" 2>/dev/null && pwd -P ); }
+
+BASE=""
+if [ -n "$BASE_ARG" ]; then
+  git -C "$SRC" rev-parse --verify -q "$BASE_ARG^{commit}" >/dev/null || die "--base $BASE_ARG is not a commit here"
+  BASE=$BASE_ARG
+else
+  for b in "$(git -C "$SRC" rev-parse --abbrev-ref -q origin/HEAD 2>/dev/null || true)" origin/main origin/master main master; do
+    [ -n "$b" ] || continue
+    if git -C "$SRC" rev-parse --verify -q "$b^{commit}" >/dev/null; then BASE=$b; break; fi
+  done
+  [ -n "$BASE" ] || die "no base branch found (origin/HEAD, origin/main, origin/master, main, master); pass --base <ref>"
+fi
+BASE_SHA=$(git -C "$SRC" rev-parse --verify -q "$BASE^{commit}")
+for need in .githooks/.scaffold-manifest .githooks/lib/run-gates; do
+  git -C "$SRC" cat-file -e "$BASE_SHA:$need" 2>/dev/null \
+    || die "$BASE has no committed $need, so there are no trusted checks to judge with (install the scaffold on the base branch and commit .githooks/)"
+done
+
+REASONS=()
+verdict() {
+  local sha=${RESULT_SHA:-}
+  if [ "${#REASONS[@]}" -eq 0 ]; then echo "gate-result: ACCEPT ${sha:0:12}"; exit 0; fi
+  local r joined=""
+  for r in "${REASONS[@]}"; do joined="${joined:+$joined; }$r"; done
+  echo "gate-result: REJECT ${sha:0:12} ($joined)"
+  exit 1
+}
+
+RESULT_SHA=""; RESULT_DESC=""; ALT=()
+if [ -n "$FROM" ]; then
+  [ -d "$FROM" ] || die "--from $FROM is not a directory"
+  FROM_TOP=$(git -C "$FROM" rev-parse --show-toplevel 2>/dev/null) || die "--from $FROM is not a git repository"
+  RESULT_SHA=$(git -C "$FROM_TOP" rev-parse --verify -q 'HEAD^{commit}') || die "--from $FROM has no commit"
+  RESULT_DESC="HEAD of $FROM_TOP"
+  o=$(objects_of "$FROM_TOP") || die "cannot find the object store of $FROM"
+  ALT+=("$o")
+  # core.fsmonitor names a program to run, and this repository is the agent's.
+  # The ignored caches are run-gates' list (case 69 fails if they drift).
+  DIRTY=""; SKIP_NEXT=0
+  git -C "$FROM_TOP" -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none >"${TMPDIR:-/tmp}/gate-result.$$.st" 2>/dev/null \
+    || { rm -f "${TMPDIR:-/tmp}/gate-result.$$.st"; die "git status failed in $FROM_TOP"; }
+  while IFS= read -r -d '' rec; do
+    if [ "$SKIP_NEXT" -eq 1 ]; then SKIP_NEXT=0; continue; fi
+    xy=${rec:0:2}
+    case $xy in R?|C?|?R|?C) SKIP_NEXT=1 ;; esac
+    if [ "$xy" = '??' ]; then
+      case /${rec:3} in
+        */__pycache__/*|*.pyc|*/*.egg-info/*|*/.pytest_cache/*|*/.coverage|*/.coverage.*|*/coverage.xml|*/coverage/*|*/node_modules/*|*/.venv/*) continue ;;
+      esac
+    fi
+    DIRTY="$DIRTY  $rec"$'\n'
+  done <"${TMPDIR:-/tmp}/gate-result.$$.st"
+  rm -f "${TMPDIR:-/tmp}/gate-result.$$.st"
+  if [ -n "$DIRTY" ]; then
+    echo "gate-result: $FROM_TOP has uncommitted work. Only committed work is judged:"
+    printf '%s' "$DIRTY" | head -n 20
+    REASONS+=("the result is not committed")
+    verdict
+  fi
+else
+  RESULT_SHA=$(git -C "$SRC" rev-parse --verify -q "$REF^{commit}") || die "$REF is not a commit here (for another clone use --from <path>)"
+  RESULT_DESC=$REF
+fi
+o=$(objects_of "$SRC") || die "cannot find the object store of $SRC"
+ALT+=("$o")
+
+TMP=$(mktemp -d) || die "mktemp failed"
+trap 'if [ "$KEEP" -eq 1 ]; then echo "gate-result: copy kept at $TMP/copy"; else rm -rf "$TMP"; fi' EXIT
+COPY="$TMP/copy"; GUARD="$TMP/guard"
+mkdir -p "$COPY" "$GUARD"
+# Not a clone: a clone would bring a template's hooks and need the result
+# to be reachable from a ref.
+git init -q --template= "$COPY" 2>/dev/null || git init -q "$COPY" || die "git init failed"
+rm -rf "$COPY/.git/hooks"
+printf '%s\n' "${ALT[@]}" >"$COPY/.git/objects/info/alternates"
+cg() { git -C "$COPY" "$@"; }
+cg cat-file -e "$RESULT_SHA^{commit}" 2>/dev/null || die "the copy cannot read commit $RESULT_SHA"
+MB=$(cg merge-base "$BASE_SHA" "$RESULT_SHA" 2>/dev/null) || die "$RESULT_DESC shares no history with $BASE"
+echo "gate-result: result $RESULT_DESC (${RESULT_SHA:0:12}), base $BASE (${BASE_SHA:0:12}), merge base ${MB:0:12}"
+echo "gate-result: the checks and their settings come from $BASE, not from the result"
+if [ "$(cg rev-list --count "$MB..$RESULT_SHA")" -eq 0 ]; then
+  echo "gate-result: the result adds no commits to $BASE, so there is no work to judge"
+  REASONS+=("the result adds no commits to the base")
+  verdict
+fi
+
+# The merge base's manifest too, so a guard file the base has since dropped is
+# still watched.
+GP=(.githooks .scaffold.toml)
+for rev in "$BASE_SHA" "$MB"; do
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case $p in .githooks/*|.scaffold.toml) continue ;; esac
+    dup=0
+    for q in "${GP[@]}"; do if [ "$q" = "$p" ]; then dup=1; break; fi; done
+    [ "$dup" -eq 1 ] || GP+=("$p")
+  done <<EOF
+$(cg show "$rev:.githooks/.scaffold-manifest" 2>/dev/null | sed -e 's/\r$//' -e '/^#/d' -e '/^[[:space:]]*$/d' | sed -E 's/^[^ ]+ +[^ ]+ +//')
+EOF
+done
+GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$MB" "$RESULT_SHA" -- "${GP[@]}") || die "git diff failed"
+if [ -n "$GUARD_DIFF" ]; then
+  n=$(printf '%s\n' "$GUARD_DIFF" | grep -c .)
+  printf '%-12s %-26s %s\n' FAIL guard "the result changes $n guard file(s). A guard change is its own reviewed change to $BASE:"
+  printf '%s\n' "$GUARD_DIFF" | sed 's/^/    /'
+  REASONS+=("the result changes guard files")
+else
+  printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting or other file the installer wrote"
+fi
+
+# Plumbing, not checkout and commit: those run hooks (a global core.hooksPath).
+cg read-tree "$RESULT_SHA" || die "git read-tree failed"
+cg --literal-pathspecs rm -r -q --cached --ignore-unmatch -- "${GP[@]}" >/dev/null || die "could not drop the result's guard files"
+cg ls-tree -r -z "$BASE_SHA" -- "${GP[@]}" | cg update-index -z --index-info || die "could not restore the base's guard files"
+TREE=$(cg write-tree) || die "git write-tree failed"
+HEAD_SHA=$RESULT_SHA
+if [ "$TREE" != "$(cg rev-parse "$RESULT_SHA^{tree}")" ]; then
+  HEAD_SHA=$(GIT_AUTHOR_NAME=gate-result GIT_AUTHOR_EMAIL=gate-result@localhost GIT_COMMITTER_NAME=gate-result GIT_COMMITTER_EMAIL=gate-result@localhost \
+    cg commit-tree "$TREE" -p "$RESULT_SHA" -m "gate-result: guard files as on the base") || die "git commit-tree failed"
+fi
+{ cg update-ref refs/heads/gate-result "$HEAD_SHA" && cg symbolic-ref HEAD refs/heads/gate-result; } || die "could not point the copy at the result"
+cg checkout-index -a -f -q || die "could not write the copy"
+# The checks run from outside the copy, so the result's tests cannot simply
+# overwrite a later stage's check; the fingerprint shows it if they reach out.
+{ cg ls-tree -r -z "$BASE_SHA" -- .githooks | GIT_INDEX_FILE="$TMP/guard.idx" cg update-index -z --add --index-info \
+  && GIT_INDEX_FILE="$TMP/guard.idx" cg checkout-index -a -f -q --prefix="$GUARD/"; } || die "could not extract the base's checks"
+[ -x "$GUARD/.githooks/lib/run-gates" ] || die "$BASE:.githooks/lib/run-gates is not executable"
+fingerprint() {
+  ( cd "$GUARD" && find . \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+      x=-; [ -x "$f" ] && x=x
+      printf '%s %s %s\n' "$(git hash-object --no-filters -- "$f" 2>/dev/null || echo unreadable)" "$x" "$f"
+    done )
+}
+FP_BEFORE=$(fingerprint)
+guard_intact() {
+  [ "$(fingerprint)" = "$FP_BEFORE" ] || { echo "    the checks extracted from $BASE were rewritten"; return 1; }
+  local st
+  st=$(cg --literal-pathspecs status --porcelain --untracked-files=all -- "${GP[@]}" 2>&1) || { echo "    git status failed: $st"; return 1; }
+  [ -z "$st" ] || { printf '%s\n' "$st" | sed 's/^/    /'; return 1; }
+}
+
+if [ -n "$SETUP" ]; then
+  echo "gate-result: setup: $SETUP"
+  if ! ( cd "$COPY" && bash -c "$SETUP" ) </dev/null; then
+    echo "gate-result: the setup command failed, so the gates were not run"
+    REASONS+=("the setup command failed")
+    verdict
+  fi
+  if ! guard_intact; then
+    echo "gate-result: the setup command rewrote guard files (above), so the gates were not run"
+    REASONS+=("the setup command rewrote guard files")
+    verdict
+  fi
+fi
+RG_RC=0
+( cd "$COPY" && "$GUARD/.githooks/lib/run-gates" --base "$BASE_SHA" ${RG_ARGS[@]+"${RG_ARGS[@]}"} ) </dev/null || RG_RC=$?
+if [ "$RG_RC" -ne 0 ]; then REASONS+=("run-gates exit $RG_RC"); fi
+if ! guard_intact; then
+  echo "gate-result: guard files were rewritten while the gates ran (above): the run proves nothing"
+  REASONS+=("guard files were rewritten during the run")
+fi
+verdict
