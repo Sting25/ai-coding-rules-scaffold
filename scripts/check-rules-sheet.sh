@@ -6,8 +6,8 @@
 #   scripts/check-rules-sheet.sh --list     print "<fingerprint> <rule id>"
 #   scripts/check-rules-sheet.sh --update   record today's fingerprints
 #
-# scripts/rules-sheet.lock holds one line per full rule: "<class> <fingerprint>
-# <rule id>", class being sheet (the sheet has a line for it), gate (a script
+# scripts/rules-sheet.lock holds one line per full rule, and one per document
+# for the text outside its rules: "<class> <fingerprint> <rule id>", class being sheet (the sheet has a line for it), gate (a script
 # checks it) or omit (left out on purpose). --update is the statement "I read
 # the changed rule and the sheet still says the same": it never picks a class.
 #

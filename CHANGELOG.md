@@ -14,10 +14,12 @@ versioning follows [SemVer](https://semver.org/).
   350 words and 4,000 bytes, holding only what an agent must do while writing and
   pointing at `run-gates` for everything a script checks. Each line is tagged
   with the full rule it stands for. `scripts/check-rules-sheet.sh`, run by the
-  scaffold's tests, fails when the sheet is over its cap, cites a rule that is
-  gone or retitled, or when a full rule was added or changed without the sheet
-  being reviewed (a fingerprint per rule in `scripts/rules-sheet.lock`). The
-  fingerprint forces a re-read; it cannot prove the two wordings mean the same.
+  scaffold's tests, fails when the sheet is over its cap, has a line with no
+  tag, cites a rule that is gone or retitled, or when any text of the three
+  rule files was added or changed without the sheet being reviewed (a
+  fingerprint per rule, and one per file for the text outside its rules, in
+  `scripts/rules-sheet.lock`). The fingerprint forces a re-read; it cannot
+  prove the two wordings mean the same.
   `AGENTS.md.template` links the sheet.
 - **A gate an orchestrator runs on a clean copy of an agent's result (#286).**
   New `githooks/lib/gate-result.template`, installed as
