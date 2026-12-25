@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# .githooks/lib/tool-preflight: are the tools the installed gates need on this
+# machine, and new enough?
+#
+# Usage: tool-preflight             one line per needed tool, then a verdict
+#        tool-preflight --hint <gate>   print the install command for one gate
+#
+# A gate whose tool is missing does not check anything: locally the hook
+# records it as skipped and allows the commit. On a machine with no CI behind
+# it (an agent worker, a wrong PATH in a non-interactive shell) that gate then
+# never runs. This command says so before the work starts (#285).
+#
+# Each tool a gate INSTALLED HERE needs gets one line:
+#   ok               found, and at or above the minimum (or no minimum is known)
+#   missing          not found where the gate looks for it
+#   too-old          found, below the minimum
+#   wrong-version    found, but the gate accepts exactly one version
+#   unknown-version  found, a minimum applies, and the version could not be read
+# Exit 0 when every line is ok (or no installed gate needs a tool), 1
+# otherwise, 2 on a usage error or outside a git repository.
+#
+# "Needs" follows the gates' own tests (lib/tool-detect), so a tool this
+# project never asked for is not listed. Minimums are the oldest version the
+# gate's own invocation was measured to work with, NOT the version CI pins: a
+# pin bump must not turn every laptop red. A project raises or lowers one in
+# .scaffold.toml:   [tools.min]   ruff = "0.15.0"   ("0" removes the minimum).
+# The two exact pins belong to the mutation checks, which refuse any other
+# version themselves; they are not overridable here.
+#
+# The table in tool_row is the ONE place a minimum or an install command
+# lives; the hook's fail-closed message, the doctor and run-gates read it
+# through this script. bash 3.2-safe.
+set -uo pipefail
+unset CDPATH
+case $0 in */*) _sd=${0%/*}; [ -n "$_sd" ] || _sd=/ ;; *) _sd=. ;; esac
+LIB="$(cd "$_sd" && pwd)"
+
+# tool_row <tool>: T_OP is ">=" (minimum), "=" (exact) or "" (any version).
+# Each minimum was measured on 2026-12-24 by running the gate's own invocation
+# against the shipped config, one release either side of the boundary:
+#   ruff 0.8.0      below it the shipped ruff.toml's FAST rules are selected
+#                   but do nothing (a warning, exit 0); below 0.5.5 the file
+#                   does not load at all
+#   eslint 9.35.0   9.34.0 cannot load the shipped eslint.config.js (the
+#                   preserve-caught-error rule does not exist yet)
+#   gitleaks 8.20.0 8.19.1 to 8.19.3 accept `git --pre-commit --staged` and
+#                   report "no leaks found" on a staged token; older has no
+#                   `git` command
+#   jq 1.4          1.3 cannot compile agent-precheck's `.content?` filter
+#   node 20.16      only where a check-*-ts twin is installed: they load
+#                   built-ins through process.getBuiltinModule
+# No minimum: zizmor (every release back to 0.8.0, the oldest published,
+# accepts the flags), diff-cover (works back to 0.7.3, and has no --version
+# before 2.2.0), pytest, pytest-cov, prettier, TypeScript, vitest, php, phpcs
+# (no version-specific flag is used; not bisected).
+tool_row() {
+  T_OP=""; T_VER=""; T_HINT=""
+  case $1 in
+    ruff)        T_OP=">="; T_VER="0.8.0"; T_HINT="pip install ruff" ;;
+    pytest)      T_HINT="pip install pytest" ;;
+    pytest-cov)  T_HINT="pip install pytest-cov" ;;
+    diff-cover)  T_HINT="pip install diff-cover" ;;
+    mutmut)      T_OP="="; T_VER="3.7.0"; T_HINT="pip install mutmut==3.7.0" ;;
+    node)        if [ -f "$LIB/check-red-green-ts" ] || [ -f "$LIB/check-mutation-diff-ts" ]; then T_OP=">="; T_VER="20.16"; fi
+                 T_HINT="https://nodejs.org/en/download (or your version manager)" ;;
+    eslint|prettier|typescript|vitest|@vitest/coverage-v8)
+                 if [ "$1" = eslint ]; then T_OP=">="; T_VER="9.35.0"; fi
+                 T_HINT="npm install (it is declared in this project; npm install --save-dev $1 if it is not)" ;;
+    @stryker-mutator/core|@stryker-mutator/vitest-runner)
+                 T_OP="="; T_VER="10.1.1"; T_HINT="npm install --no-save @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1" ;;
+    php)         T_HINT="https://www.php.net/manual/en/install.php (brew install php, apt-get install php-cli)" ;;
+    phpcs)       T_HINT="composer require --dev squizlabs/php_codesniffer" ;;
+    gitleaks)    T_OP=">="; T_VER="8.20.0"; T_HINT="brew install gitleaks, or https://github.com/gitleaks/gitleaks#installing" ;;
+    zizmor)      T_HINT="pip install zizmor" ;;
+    jq)          T_OP=">="; T_VER="1.4"; T_HINT="brew install jq, or apt-get install jq" ;;
+  esac
+}
+
+if [ "${1:-}" = --hint ]; then
+  [ $# -eq 2 ] || { echo "usage: tool-preflight [--hint <gate>]" >&2; exit 2; }
+  tool_row "$2"
+  [ -z "$T_HINT" ] || echo "  $2: install it with: $T_HINT"
+  exit 0
+fi
+[ $# -eq 0 ] || { echo "usage: tool-preflight [--hint <gate>]" >&2; exit 2; }
+
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "tool-preflight: not inside a git repository" >&2; exit 2; }
+cd "$TOP" || exit 2
+[ -r "$LIB/tool-detect" ] || { echo "tool-preflight: .githooks/lib/tool-detect is missing; re-run install.sh" >&2; exit 2; }
+# shellcheck source=githooks/lib/tool-detect.template
+. "$LIB/tool-detect"
+PY_TOOL_CMD=()
+if [ -r "$LIB/py-tool" ]; then
+  # shellcheck source=githooks/lib/py-tool.template
+  . "$LIB/py-tool"
+else
+  py_tool() { return 1; }
+fi
+WF=.github/workflows
+
+# first dotted number in a version banner: "ruff 0.15.6", "jq-1.7.1", "v24.1.0"
+ver_of() { printf '%s\n' "$1" | sed -n 's/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p' | sed -n 1p; }
+# ver_ge <a> <b>: a >= b, compared field by field as numbers (0.9 < 0.10)
+ver_ge() {
+  local IFS=. i x y
+  local -a A B
+  read -r -a A <<<"$1"; read -r -a B <<<"$2"
+  for i in 0 1 2 3; do
+    x=${A[$i]:-0}; y=${B[$i]:-0}
+    if [ "$((10#$x))" -gt "$((10#$y))" ]; then return 0; fi
+    if [ "$((10#$x))" -lt "$((10#$y))" ]; then return 1; fi
+  done
+  return 0
+}
+tracked() { [ -n "$(git ls-files -- "$@" 2>/dev/null | sed -n 1p)" ]; }
+cfg() {
+  [ -x "$LIB/scaffold-config" ] || return 0
+  "$LIB/scaffold-config" "$@" 2>/dev/null || true
+}
+
+N_OK=0; N_BAD=0
+line() {
+  printf '%-16s %-22s %s\n' "$1" "$2" "$3"
+  if [ "$1" = ok ]; then N_OK=$((N_OK + 1)); else N_BAD=$((N_BAD + 1)); fi
+}
+
+# check <tool> <found 0|1> <version banner> <where>: print the tool's line.
+check() {
+  local tool=$1 found=$2 v ov where=${4:-}
+  v=$(ver_of "${3:-}")
+  tool_row "$tool"
+  if [ "$T_OP" != "=" ]; then
+    ov=$(cfg get tools.min "$tool")
+    case $ov in
+      '') ;;
+      0) T_OP=""; T_VER="" ;;
+      *[!0-9.]*|.*|*.|*..*) echo "tool-preflight: ignoring [tools.min] $tool = \"$ov\" in .scaffold.toml: not a dotted version number" >&2 ;;
+      *) T_OP=">="; T_VER=$ov ;;
+    esac
+  fi
+  if [ "$found" -ne 1 ]; then
+    line missing "$tool" "${T_OP:+needs $T_OP $T_VER; }install it with: $T_HINT"
+  elif [ -z "$T_OP" ]; then
+    line ok "$tool" "${v:-version not read}${where:+ ($where)}"
+  elif [ -z "$v" ]; then
+    line unknown-version "$tool" "found${where:+ at $where}, but its version could not be read; needs $T_OP $T_VER"
+  elif [ "$T_OP" = "=" ] && [ "$v" != "$T_VER" ]; then
+    line wrong-version "$tool" "$v found, the gate accepts exactly $T_VER: $T_HINT"
+  elif [ "$T_OP" = ">=" ] && ! ver_ge "$v" "$T_VER"; then
+    line too-old "$tool" "$v found${where:+ ($where)}, needs >= $T_VER: $T_HINT"
+  else
+    line ok "$tool" "$v${where:+ ($where)}${T_OP:+, needs $T_OP $T_VER}"
+  fi
+}
+
+# check_py <tool>: resolved the way the gates resolve it (lib/py-tool).
+check_py() {
+  if py_tool "$1" 2>/dev/null; then
+    check "$1" 1 "$("${PY_TOOL_CMD[@]}" --version 2>&1 </dev/null | sed -n 1p)" "${PY_TOOL_SRC:-}"
+  else
+    check "$1" 0 "" ""
+  fi
+}
+# check_js <package>: resolved from this project's node_modules, as the gates do.
+check_js() {
+  if js_tool_installed "$1"; then
+    check "$1" 1 "$(node -p "require('$1/package.json').version" 2>/dev/null || true)" node_modules
+  else
+    check "$1" 0 "" ""
+  fi
+}
+# check_cmd <tool> <version args...>: a binary on PATH.
+check_cmd() {
+  local tool=$1
+  shift
+  if command -v "$tool" >/dev/null 2>&1; then
+    check "$tool" 1 "$("$tool" "$@" 2>&1 </dev/null | sed -n 1p)" "$(command -v "$tool")"
+  else
+    check "$tool" 0 "" ""
+  fi
+}
+
+echo "tool-preflight: tools the installed gates need, in $TOP"
+COVERAGE=0; [ ! -f "$WF/coverage.yml" ] || COVERAGE=1
+
+# --- Python ------------------------------------------------------------------
+if { [ -f ruff.toml ] || [ -f pyproject.toml ]; } && tracked '*.py'; then check_py ruff; fi
+if python_project; then
+  check_py pytest
+  if [ "$COVERAGE" -eq 1 ]; then
+    # A pytest plugin has no command of its own; pytest's help lists its flags.
+    # Captured, not piped into grep -q (pipefail would read a real pytest as absent).
+    PT_HELP=""
+    ! py_tool pytest 2>/dev/null || PT_HELP=$("${PY_TOOL_CMD[@]}" --help 2>/dev/null </dev/null || true)
+    case $PT_HELP in *--cov-report*) check pytest-cov 1 "" "" ;; *) check pytest-cov 0 "" "" ;; esac
+  fi
+  if [ -f "$LIB/check-mutation-diff" ]; then
+    # check-mutation-diff asks python3's importlib.metadata, so this does too.
+    MM=""
+    ! command -v python3 >/dev/null 2>&1 || MM=$(python3 -c "import importlib.metadata as m; print(m.version('mutmut'))" 2>/dev/null </dev/null || true)
+    if [ -n "$MM" ]; then check mutmut 1 "$MM" "python3"; else check mutmut 0 "" ""; fi
+  fi
+fi
+[ "$COVERAGE" -eq 0 ] || check_py diff-cover
+
+# --- JavaScript and TypeScript -----------------------------------------------
+NEED_ESLINT=0; NEED_PRETTIER=0; NEED_TSC=0; NEED_VITEST=0; NEED_NODE=0
+if eslint_declared && tracked '*.ts' '*.tsx' '*.js' '*.jsx' '*.cjs' '*.mjs' '*.vue'; then NEED_ESLINT=1; fi
+if prettier_config_present; then NEED_PRETTIER=1; fi
+if [ -f tsconfig.json ] && [ "$(cfg rule-state tsc warn)" != disabled ]; then NEED_TSC=1; fi
+if vitest_declared; then NEED_VITEST=1; fi
+if [ $((NEED_ESLINT + NEED_PRETTIER + NEED_TSC + NEED_VITEST)) -gt 0 ]; then NEED_NODE=1; fi
+# Without node the package.json "prettier" key cannot be read, so a grep stands in.
+if [ -f package.json ] && grep -q '"prettier"' package.json; then NEED_NODE=1; fi
+if [ "$NEED_NODE" -eq 1 ]; then
+  check_cmd node --version
+  [ "$NEED_ESLINT" -eq 0 ] || check_js eslint
+  [ "$NEED_PRETTIER" -eq 0 ] || check_js prettier
+  [ "$NEED_TSC" -eq 0 ] || check_js typescript
+  if [ "$NEED_VITEST" -eq 1 ]; then
+    check_js vitest
+    [ "$COVERAGE" -eq 0 ] || check_js @vitest/coverage-v8
+    if [ -f "$LIB/check-mutation-diff-ts" ]; then
+      check_js @stryker-mutator/core
+      check_js @stryker-mutator/vitest-runner
+    fi
+  fi
+fi
+
+# --- PHP ---------------------------------------------------------------------
+if tracked '*.php' '*.phtml'; then
+  check_cmd php --version
+  if phpcs_declared || [ -x vendor/bin/phpcs ]; then
+    if [ -x vendor/bin/phpcs ]; then
+      check phpcs 1 "$(./vendor/bin/phpcs --version 2>&1 </dev/null | sed -n 1p)" vendor/bin/phpcs
+    else
+      check_cmd phpcs --version
+    fi
+  fi
+fi
+
+# --- opt-in gates with a binary of their own ---------------------------------
+if [ -f "$LIB/check-gitleaks" ] || [ -f "$WF/gitleaks.yml" ]; then check_cmd gitleaks version; fi
+[ ! -f "$WF/zizmor.yml" ] || check_cmd zizmor --version
+[ ! -f "$LIB/agent-precheck" ] || check_cmd jq --version
+
+if [ $((N_OK + N_BAD)) -eq 0 ]; then
+  echo "tool-preflight: OK (no installed gate needs a tool that is not part of the scaffold)"
+  exit 0
+fi
+if [ "$N_BAD" -gt 0 ]; then
+  echo "tool-preflight: FAIL ($N_OK ok, $N_BAD missing, too old or unverified)"
+  exit 1
+fi
+echo "tool-preflight: OK ($N_OK tool(s))"
+exit 0

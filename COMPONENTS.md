@@ -93,6 +93,11 @@ CI job or an orchestrator judging an agent's work can all call; the shipped
 workflows still run their own steps. Commit first, then run
 `.githooks/lib/run-gates` (files changed against the base branch) or
 `.githooks/lib/run-gates --all`.
+`tool-detect` holds the tests for "is this tool installed, does this project
+use it"; the hook and `run-gates` source it, so it is required. `tool-preflight`
+lists each tool the installed gates need as `ok`, `missing` or `too-old`. A
+missing tool is skipped locally with a note unless `.scaffold.toml` sets
+`[gates] missing-tool = "error"` (entry 13), which blocks the commit instead.
 
 **Prerequisites:** bash, git. No other tool.
 
@@ -104,7 +109,9 @@ cp "$SCAFFOLD/githooks/lib/py-tool.template" .githooks/lib/py-tool
 cp "$SCAFFOLD/githooks/lib/gate-status.template" .githooks/lib/gate-status
 cp "$SCAFFOLD/githooks/lib/refusal-log.template" .githooks/lib/refusal-log
 cp "$SCAFFOLD/githooks/lib/run-gates.template" .githooks/lib/run-gates
-chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates
+cp "$SCAFFOLD/githooks/lib/tool-detect.template" .githooks/lib/tool-detect
+cp "$SCAFFOLD/githooks/lib/tool-preflight.template" .githooks/lib/tool-preflight
+chmod +x .githooks/pre-commit .githooks/lib/scaffold-config .githooks/lib/py-tool .githooks/lib/gate-status .githooks/lib/refusal-log .githooks/lib/run-gates .githooks/lib/tool-detect .githooks/lib/tool-preflight
 git config core.hooksPath .githooks
 ```
 

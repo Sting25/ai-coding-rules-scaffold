@@ -222,8 +222,8 @@ if [ ! -f "$CONFIG" ]; then
   case "$cmd" in
     size-cap)   exit 0 ;;
     rule-state) if [ "${3:-}" = warn ]; then echo "warn"; else echo "error"; fi; exit 0 ;;
-    rule-excludes|rule-linter-dedupe) exit 0 ;;
-    *)          echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2; exit 2 ;;
+    rule-excludes|rule-linter-dedupe|get) exit 0 ;;
+    *)          echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2; exit 2 ;;
   esac
 fi
 
@@ -335,8 +335,30 @@ case "$cmd" in
     ' "$CONFIG"
     ;;
 
+  get)
+    # get <section> <key>: the value of one key in one table ([gates],
+    # [tools.min]), unquoted; nothing when it is unset. Last assignment wins.
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || exit 0
+    awk -v want="$2" -v wkey="$3" '
+      function trim(s){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); return s }
+      function unq(s){ if (s ~ /^".*"$/) s=substr(s,2,length(s)-2); return s }
+      {
+        line=$0; sub(/\r$/,"",line); t=trim(line)
+        if (t=="" || t ~ /^#/) next
+        if (t ~ /^\[/) { sec=t; sub(/^\[/,"",sec); sub(/\].*$/,"",sec); insec=(trim(sec)==want); next }
+        if (!insec) next
+        eq=index(t,"="); if (eq==0) next
+        if (unq(trim(substr(t,1,eq-1)))!=wkey) next
+        val=trim(substr(t,eq+1))
+        if (val ~ /^"/) { val=substr(val,2); sub(/".*$/,"",val) } else { sub(/[ \t]*#.*$/,"",val) }
+        out=val; found=1
+      }
+      END { if (found) print out }
+    ' "$CONFIG"
+    ;;
+
   *)
-    echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2
+    echo "usage: scaffold-config {size-cap <path>|rule-state <id> [<default>]|rule-excludes <id>|rule-linter-dedupe <id>|get <section> <key>|linter-runs <name>:<tokens> <path> [--ci]|path-excluded <id> <path> <globs>}" >&2
     exit 2
     ;;
 esac

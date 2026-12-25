@@ -53,12 +53,13 @@ else
 fi
 # Positive check that the narrowed PATH cost the doctor nothing but gitleaks
 # itself: every other section must report exactly what a full-PATH run reports.
-# (The gitleaks line and the armed/note tallies are the only legitimate diffs.)
+# (The gitleaks lines and the armed/note tallies are the only legitimate diffs.)
 doc_full=$(mktemp)
 ( cd "$DOCT" && "$SCAFFOLD_DIR/scaffold-doctor.sh" ) >"$doc_full" 2>&1 || true
 # No multibyte glyph inside a bracket expression: under a C locale grep matches
 # it byte-wise and the tally line slips through; match the words instead.
-doc_strip() { grep -vE 'check-gitleaks| armed: [0-9]+ check| guardrail\(s\) installed but' "$1"; }
+# The tools section (#285) names gitleaks too: missing on one side, its version on the other.
+doc_strip() { grep -vE 'check-gitleaks| gitleaks is missing: | gitleaks [0-9]+\.[0-9]| armed: [0-9]+ check| guardrail\(s\) installed but' "$1"; }
 if diff <(doc_strip "$HOOK_OUT") <(doc_strip "$doc_full") >/dev/null; then
   echo "  ✓ the narrowed-PATH report matches the full-PATH report outside the gitleaks line"
   PASS=$((PASS + 1))

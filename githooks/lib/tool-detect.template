@@ -1,0 +1,73 @@
+# shellcheck shell=bash
+# tool-detect: the "is this tool installed / does this project use it" tests,
+# in ONE place. Sourced (never executed) by .githooks/pre-commit,
+# lib/run-gates and lib/tool-preflight, from the repository root. Three copies
+# of these tests drifted once already (the hook asked for eslint in any
+# project with a package.json, run-gates did not), so a caller that needs a
+# new test adds it here.
+#
+# bash 3.2-safe. Defines functions only; sets no variables, prints nothing.
+
+# "Installed" for a JS tool means resolvable from THIS project's node_modules
+# (walking upward, so hoisted monorepos count). `npx --no-install <tool>` is
+# not that test: it also answers from npm's global _npx cache (measured: an
+# empty directory reports eslint 10.9.1 when ~/.npm/_npx holds one). A cached
+# tool then runs against this project's config with none of the config's own
+# imports installed, crashes, and fails the commit for a tool the project never
+# asked for. Node's resolver never consults that cache, so it is the gate; npx
+# only launches the binary once the gate passes.
+js_tool_installed() {
+  if command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1 \
+     && node -e "require.resolve('$1/package.json')" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+# Is this a prettier project? ONE predicate, mirrored verbatim in
+# .github/workflows/lint.yml.template, because the hook and CI disagreeing on
+# this question is how a format check ends up running in exactly one of the two
+# places. The old four-name list missed every YAML/JSON5/TOML/mjs/cjs/ts form
+# prettier documents, so a .prettierrc.yaml project was never format-checked
+# anywhere. The package.json "prettier" key is read with node rather than
+# grepped: `grep '"prettier"' package.json` also matches the devDependencies
+# entry, which is a dependency, not a config.
+prettier_config_present() {
+  local c
+  for c in .prettierrc .prettierrc.json .prettierrc.json5 .prettierrc.yaml \
+           .prettierrc.yml .prettierrc.toml .prettierrc.js .prettierrc.mjs \
+           .prettierrc.cjs .prettierrc.ts .prettierrc.mts .prettierrc.cts \
+           prettier.config.js prettier.config.mjs prettier.config.cjs \
+           prettier.config.ts prettier.config.mts prettier.config.cts; do
+    if [ -f "$c" ]; then
+      return 0
+    fi
+  done
+  if [ -f package.json ] && command -v node >/dev/null 2>&1 \
+     && node -e 'process.exit(Object.prototype.hasOwnProperty.call(require("./package.json"), "prettier") ? 0 : 1)' >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+# Does this project ask for eslint? A config file, an eslint or eslintConfig
+# key in package.json, or eslint in the lockfile (which covers a transitive
+# install). A package.json kept for other tooling is not an eslint project.
+eslint_declared() {
+  [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
+    || { [ -f package.json ] && grep -qE '"eslint(Config)?"[[:space:]]*:' package.json; } \
+    || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; }
+}
+
+# Does this project ask for phpcs? A ruleset, or php_codesniffer in composer's
+# manifest or lockfile. A composer.json kept for other packages is not one.
+phpcs_declared() {
+  [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || grep -qs 'php_codesniffer' composer.json composer.lock
+}
+
+python_project() { [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.py ]; }
+
+vitest_declared() {
+  [ -f package.json ] && { grep -q '"vitest"' package.json \
+    || grep -qE '"test"[[:space:]]*:[[:space:]]*"[^"]*vitest' package.json; }
+}

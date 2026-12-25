@@ -155,6 +155,11 @@ elif [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/
   gap "lib/run-gates was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable" \
       "re-run install.sh to restore it"
 fi
+# tool-preflight (#285) is what the Tools section below runs; same rule.
+if [ ! -x .githooks/lib/tool-preflight ] && [ -f .githooks/.scaffold-manifest ] && grep -qE "[[:space:]]\.githooks/lib/tool-preflight\$" .githooks/.scaffold-manifest; then
+  gap "lib/tool-preflight was installed (recorded in .githooks/.scaffold-manifest) and is now missing or not executable: nothing reports a missing or too-old gate tool" \
+      "re-run install.sh to restore it"
+fi
 # The opt-in checks arrive only with their flag, so absence is not a gap. Once
 # one IS on disk the same rule applies: a check nothing calls is decoration,
 # whichever flag installed it.
@@ -204,8 +209,8 @@ fi
 #     the hook would use (python via lib/py-tool, JS via node's resolver, as
 #     pre-commit's js_tool_installed does)
 #   5 the gate interpreter is older than pyproject's requires-python minimum
-# prettier_config_present: copied byte-for-byte from .githooks/pre-commit
-# (githooks/pre-commit.template), the one predicate the hook and CI share, so the
+# prettier_config_present: copied byte-for-byte from .githooks/lib/tool-detect
+# (githooks/lib/tool-detect.template), the one predicate the hook and CI share, so the
 # doctor never reports on a prettier pass the hook would not run. Keep in step.
 prettier_config_present() {
   local c
@@ -223,6 +228,35 @@ prettier_config_present() {
     return 0
   fi
   return 1
+}
+
+# doctor_tools (#285): one line per tool the installed gates need, from
+# lib/tool-preflight (the one table of minimum versions and install commands).
+# A missing, too-old or unverifiable tool is a NOTE by default, because the
+# hook then skips that gate and allows the commit, as it always has. With
+# .scaffold.toml [gates] missing-tool = "error" the project has said a gate
+# that cannot run must block, so the same line is a GAP. A tool that is fine is
+# printed but not counted as a running check.
+doctor_tools() {
+  local st tool rest mode=""
+  [ -x .githooks/lib/tool-preflight ] || return 0
+  section "tools the installed gates need (.githooks/lib/tool-preflight)"
+  [ ! -x .githooks/lib/scaffold-config ] || mode=$(.githooks/lib/scaffold-config get gates missing-tool 2>/dev/null || true)
+  while read -r st tool rest; do
+    case $st in
+      ok) [ "$QUIET" -eq 1 ] || echo "  ✓ $tool $rest" ;;
+      missing|too-old|wrong-version|unknown-version)
+        if [ "$mode" = error ]; then gap "$tool is $st: $rest" "install or upgrade it, then re-run .githooks/lib/tool-preflight"
+        else note "$tool is $st: $rest"; fi ;;
+    esac
+  done <<EOF_TOOLS
+$(.githooks/lib/tool-preflight 2>/dev/null || true)
+EOF_TOOLS
+  if [ "$mode" = error ]; then
+    ok "fail-closed mode is on (.scaffold.toml [gates] missing-tool = \"error\"): a gate that cannot run blocks the commit"
+  else
+    note "a gate whose tool is missing is skipped locally and the commit is allowed; to block instead, set [gates] missing-tool = \"error\" in .scaffold.toml"
+  fi
 }
 
 # doctor_worktree_parity: see the section comment above.
