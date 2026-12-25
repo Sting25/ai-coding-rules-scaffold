@@ -256,6 +256,8 @@ For parallel agent sessions, use `git worktree add ../proj-feat-x -b feat-x` so 
 
 The Claude Code layer (`--claude`: the runtime hooks that stop a command before it runs) exists only for Claude Code. Everything else in the scaffold is plain git and CI, and applies to whatever wrote the change.
 
+For a model with little context, give it `rules-sheet.md` as its preamble in place of the three rule files. It is installed with them, at most 350 words and 4,000 bytes, and holds only what an agent must do while writing; everything a script checks is left to `run-gates`. Each line carries a tag naming the full rule it stands for. The scaffold's own tests fail when the sheet goes over its cap, cites a rule that is gone or retitled, or when a full rule changes or is added without the sheet being reviewed. That check forces a re-read; it cannot prove the short wording means the same as the long one. If you edit your project's rule files, edit your copy of the sheet to match: the check runs in the scaffold, not in your repository.
+
 | Layer                                   | Enforced for a non-Claude agent?                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.githooks/pre-commit` and `commit-msg` | Yes, when the agent commits through git in a clone where `core.hooksPath` is set. An agent can bypass them, or work in a clone where they were never wired up. |
