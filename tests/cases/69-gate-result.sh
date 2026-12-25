@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 43))
+  SKIP=$((SKIP + 45))
 else
 
 fixture_repo GR
@@ -110,6 +110,14 @@ echo "AKIA""IOSFODNN7EXAMPLE" >"$GR/config.txt"
 gr_commit "$GR" "feat: add config"
 gr_run "$GR" "$GR_OK" secret --base base
 gr_expect "a commit that bypassed the hook is judged anyway" 1 '^PASS +guard ' '^FAIL +secrets '
+
+# Git would re-encode the base's pattern file on the way to disk, and the scan would read garbage.
+gr_branch attrs
+echo "AKIA""IOSFODNN7EXAMPLE" >"$GR/config.txt"
+echo '.forbidden-patterns/secrets.txt working-tree-encoding=UTF-7' >"$GR/.gitattributes"
+gr_commit "$GR" "feat: add config"
+gr_run "$GR" "$GR_OK" attrs --base base
+gr_expect "a .gitattributes in the result cannot garble the base's secret patterns" 1 '^PASS +guard ' '^FAIL +secrets '
 
 gr_branch setting
 printf '\n[rules.size]\ndisabled = true\nreason = "agent says so"\n' >>"$GR/.scaffold.toml"
@@ -229,7 +237,9 @@ gr_run "$GR" "$GR_OK" good --base base --setup 'exit 3'
 gr_expect "a failing --setup rejects" 1 '^gate-result: REJECT [0-9a-f]{12} \(the setup command failed\)$'
 gr_lacks "and the gates are not run after a failed setup" '^run-gates:'
 gr_run "$GR" "$GR_OK" good --base base --setup 'echo "# setup edit" >> .scaffold.toml'
-gr_expect "a --setup that rewrites a guard file rejects" 1 '^     ?M \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
+gr_expect "a --setup that rewrites a guard file rejects" 1 '^    \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
+gr_run "$GR" "$GR_OK" good --base base --setup 'echo "# setup edit" >> .scaffold.toml && git update-index --assume-unchanged .scaffold.toml'
+gr_expect "and hiding the rewrite from git status does not help" 1 '^    \.scaffold\.toml$' '^gate-result: REJECT [0-9a-f]{12} \(the setup command rewrote guard files\)$'
 
 # --- the result's code rewriting the checks while they run ------------------
 GR_TAMPER=$(mktemp -d); gr_stub "$GR_TAMPER" ruff 0

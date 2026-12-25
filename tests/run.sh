@@ -139,7 +139,7 @@ CASE_FLOORS=(
   "66-worktree-sweep-report.sh:21"
   "67-run-gates.sh:65"
   "68-tool-preflight.sh:94"
-  "69-gate-result.sh:43"
+  "69-gate-result.sh:45"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and

@@ -164,25 +164,50 @@ if [ "$TREE" != "$(cg rev-parse "$RESULT_SHA^{tree}")" ] || ! cg merge-base --is
     cg commit-tree "$TREE" -p "$BASE_SHA" -p "$RESULT_SHA" -m "gate-result: the result merged into the base") || die "git commit-tree failed"
 fi
 { cg update-ref refs/heads/gate-result "$HEAD_SHA" && cg symbolic-ref HEAD refs/heads/gate-result; } || die "could not point the copy at the result"
+# The result's own .gitattributes would otherwise decide how the base's guard
+# files are written (a working-tree-encoding garbles a pattern file, unseen).
+mkdir -p "$COPY/.git/info"
+for g in "${GP[@]}"; do
+  case $g in *[[:space:]\"\\]*) continue ;; esac
+  printf '/%s -text !eol -ident -filter !working-tree-encoding\n/%s/** -text !eol -ident -filter !working-tree-encoding\n' "$g" "$g"
+done >"$COPY/.git/info/attributes"
 cg checkout-index -a -f -q || die "could not write the copy"
 # The checks run from outside the copy, so the result's tests cannot simply
 # overwrite a later stage's check; the fingerprint shows it if they reach out.
 { cg ls-tree -r -z "$BASE_SHA" -- .githooks | GIT_INDEX_FILE="$TMP/guard.idx" cg update-index -z --add --index-info \
   && GIT_INDEX_FILE="$TMP/guard.idx" cg checkout-index -a -f -q --prefix="$GUARD/"; } || die "could not extract the base's checks"
 [ -x "$GUARD/.githooks/lib/run-gates" ] || die "$BASE:.githooks/lib/run-gates is not executable"
-fingerprint() {
-  ( cd "$GUARD" && find . \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
-      x=-; [ -x "$f" ] && x=x
-      printf '%s %s %s\n' "$(git hash-object --no-filters -- "$f" 2>/dev/null || echo unreadable)" "$x" "$f"
-    done )
+# Guard files are compared by content with the base's blobs, not through
+# `git status`: status trusts the copy's index and attributes, and the result's
+# code can rewrite both.
+EXP_ALL=$(cg ls-tree -r "$BASE_SHA" -- "${GP[@]}" | sed -E 's/^([0-9]+) [a-z]+ /\1 /' | LC_ALL=C sort) || die "git ls-tree failed"
+TAB=$(printf '\t')
+EXP_HOOKS=$(printf '%s\n' "$EXP_ALL" | grep "$TAB\.githooks/")
+# guard_state <root> <path>...: the same lines, read off the disk.
+guard_state() {
+  local root=$1 g f m
+  shift
+  ( cd "$root" || exit 1
+    for g in "$@"; do if [ -e "$g" ] || [ -L "$g" ]; then find "$g" \( -type f -o -type l \) -print; fi; done | while IFS= read -r f; do
+      if [ -L "$f" ]; then printf '120000 %s\t%s\n' "$(printf %s "$(readlink "$f")" | git hash-object --stdin)" "$f"
+      else m=100644; [ -x "$f" ] && m=100755; printf '%s %s\t%s\n' "$m" "$(git hash-object --no-filters -- "$f" 2>/dev/null || echo unreadable)" "$f"; fi
+    done | LC_ALL=C sort )
 }
-FP_BEFORE=$(fingerprint)
+# differs <expected> <actual>: print the paths that differ; status 0 when none.
+differs() {
+  [ "$1" != "$2" ] || return 0
+  diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n "s/^[<>] [^$TAB]*$TAB/    /p" | LC_ALL=C sort -u
+  return 1
+}
 guard_intact() {
-  [ "$(fingerprint)" = "$FP_BEFORE" ] || { echo "    the checks extracted from $BASE were rewritten"; return 1; }
-  local st
-  st=$(cg --literal-pathspecs status --porcelain --untracked-files=all -- "${GP[@]}" 2>&1) || { echo "    git status failed: $st"; return 1; }
-  [ -z "$st" ] || { printf '%s\n' "$st" | sed 's/^/    /'; return 1; }
+  differs "$EXP_HOOKS" "$(guard_state "$GUARD" .githooks)" || { echo "    (the checks extracted from $BASE were rewritten)"; return 1; }
+  differs "$EXP_ALL" "$(guard_state "$COPY" "${GP[@]}")"
 }
+if ! guard_intact; then
+  echo "gate-result: the guard files above could not be written as they are on $BASE"
+  REASONS+=("guard files could not be written as on the base")
+  verdict
+fi
 
 if [ -n "$SETUP" ]; then
   echo "gate-result: setup: $SETUP"
