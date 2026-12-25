@@ -85,10 +85,14 @@ COPY="$TMP/copy"; GUARD="$TMP/guard"
 mkdir -p "$COPY" "$GUARD"
 # Not a clone: a clone would bring a template's hooks and need the result
 # to be reachable from a ref.
-git init -q --template= "$COPY" 2>/dev/null || git init -q "$COPY" || die "git init failed"
+git -c core.hooksPath="$TMP/no-hooks" init -q --template= "$COPY" 2>/dev/null || git -c core.hooksPath="$TMP/no-hooks" init -q "$COPY" || die "git init failed"
 rm -rf "$COPY/.git/hooks"
 printf '%s\n' "${ALT[@]}" >"$COPY/.git/objects/info/alternates"
 cg() { git -C "$COPY" "$@"; }
+# A global core.hooksPath would run the operator's hooks (reference-transaction,
+# post-index-change) on every step taken in the copy, `git init` included, and
+# in the gates' own git calls.
+cg config core.hooksPath "$TMP/no-hooks" || die "git config failed"
 
 if [ -n "$FROM_TOP" ]; then
   # Status of the agent's files is taken with the COPY's repository, never the
@@ -164,7 +168,6 @@ else
   printf '%-12s %-26s %s\n' PASS guard "the result changes no hook, check, setting, tool directory or other file the installer wrote"
 fi
 
-# Plumbing, not checkout and commit: those run hooks (a global core.hooksPath).
 cg read-tree "$MERGED" || die "git read-tree failed"
 cg --literal-pathspecs rm -r -q --cached --ignore-unmatch -- "${DP[@]}" >/dev/null || die "could not drop the result's guard files"
 cg ls-tree -r -z "$BASE_SHA" -- "${DP[@]}" | cg update-index -z --index-info || die "could not restore the base's guard files"

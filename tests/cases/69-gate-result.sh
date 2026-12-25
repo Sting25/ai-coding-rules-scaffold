@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 50))
+  SKIP=$((SKIP + 51))
 else
 
 fixture_repo GR
@@ -284,6 +284,17 @@ gr_run "$GR" "$GR_OK" good --base base --keep
 gr_kept=$(sed -n 's/^gate-result: copy kept at //p' "$HOOK_OUT")
 if [ -n "$gr_kept" ] && [ -f "$gr_kept/a.py" ] && [ ! -e "$gr_kept/.git/hooks" ]; then gr_ok "--keep leaves the copy for inspection, with no hooks in it"; rm -rf "${gr_kept%/copy}"
 else gr_bad "--keep leaves the copy for inspection, with no hooks in it"; fi
+
+# --- the operator's own global hooks stay out of it --------------------------
+GR_GLOBAL=$(mktemp -d); mkdir -p "$GR_GLOBAL/hooks"
+for gr_h in reference-transaction post-index-change post-checkout; do
+  printf '#!/bin/sh\ntouch "%s/fired"\n' "$GR_GLOBAL" >"$GR_GLOBAL/hooks/$gr_h"; chmod +x "$GR_GLOBAL/hooks/$gr_h"
+done
+printf '[core]\n\thooksPath = %s/hooks\n' "$GR_GLOBAL" >"$GR_GLOBAL/gitconfig"
+git -C "$GR" checkout --quiet good
+GIT_CONFIG_GLOBAL="$GR_GLOBAL/gitconfig" gr_run "$GR" "$GR_OK" good --base base
+if [ "$GR_RC" -eq 0 ] && [ ! -e "$GR_GLOBAL/fired" ]; then gr_ok "a global core.hooksPath fires no hook in the copy"
+else ls "$GR_GLOBAL" >>"$HOOK_OUT"; gr_bad "a global core.hooksPath fires no hook in the copy (exit $GR_RC)"; fi
 
 # --- the installed file is tracked by the doctor ----------------------------
 git -C "$GR" checkout --quiet base
