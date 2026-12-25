@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# cases/70-rules-sheet.sh: scripts/check-rules-sheet.sh keeps rules-sheet.md
-# in step with the full rules (#287).
+# cases/70-rules-sheet.sh: rules-sheet.md is installed without a flag and
+# scripts/check-rules-sheet.sh keeps it in step with the full rules (#287).
 # Sourced into the driver's shell; self-sufficient, so it also runs alone.
 
-echo "cases/70: the short rules sheet cannot drift from the full rules (#287)"
+echo "cases/70: the short rules sheet installs by default and cannot drift from the full rules (#287)"
 
 rs_ok() { echo "  ✓ $1"; PASS=$((PASS + 1)); }
 rs_bad() { echo "  ✗ $1"; sed 's/^/      /' "$HOOK_OUT" | tail -20; FAIL=$((FAIL + 1)); }
@@ -80,5 +80,19 @@ rs_expect "--update does not class a new rule" 1 '^check-rules-sheet: "o: A bran
 rs_copy; rm "$RS/scripts/rules-sheet.lock"; rs_check
 rs_expect "a missing lock is exit 2, not a pass" 2 'rules-sheet\.lock is missing$'
 
-rm -rf "$RS"
+# install and uninstall
+fixture_repo RSI
+fixture_install "$RSI" --python
+if cmp -s "$RSI/rules-sheet.md" "$SCAFFOLD_DIR/rules-sheet.md" && grep -qE '^[0-9a-f]{64} [^ ]+ rules-sheet\.md$' "$RSI/.githooks/.scaffold-manifest" && [ ! -d "$RSI/.claude" ]; then
+  rs_ok "a plain install writes rules-sheet.md and records it, with no Claude wiring"
+else
+  ls -a "$RSI" >"$HOOK_OUT"; rs_bad "a plain install writes rules-sheet.md and records it, with no Claude wiring"
+fi
+if grep -qF '](./rules-sheet.md)' "$RSI/AGENTS.md"; then rs_ok "AGENTS.md points at the sheet"; else : >"$HOOK_OUT"; rs_bad "AGENTS.md points at the sheet"; fi
+( cd "$RSI" && "$SCAFFOLD_DIR/uninstall.sh" ) >"$HOOK_OUT" 2>&1
+if [ -f "$RSI/rules-sheet.md" ] && grep -qE '^ +rules-sheet\.md$' "$HOOK_OUT"; then rs_ok "a safe uninstall keeps the sheet and names it"; else rs_bad "a safe uninstall keeps the sheet and names it"; fi
+rm -rf "$RSI"; fixture_repo RSI; fixture_install "$RSI" --python
+( cd "$RSI" && "$SCAFFOLD_DIR/uninstall.sh" --all ) >"$HOOK_OUT" 2>&1
+if [ ! -e "$RSI/rules-sheet.md" ]; then rs_ok "uninstall --all removes it"; else rs_bad "uninstall --all removes it"; fi
+rm -rf "$RSI" "$RS"
 unset -f rs_ok rs_bad rs_copy rs_check rs_expect rs_edit
