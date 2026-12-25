@@ -27,6 +27,7 @@ MODE=${1:-check}
 
 for f in "$SHEET" "$ROOT/coding-rules.md" "$ROOT/AGENTS.md.template" "$ROOT/operational-rules.md"; do
   [ -f "$f" ] || { echo "check-rules-sheet: $f is missing" >&2; exit 2; }
+  [ -r "$f" ] || { echo "check-rules-sheet: $f cannot be read" >&2; exit 2; }
 done
 
 sha() {

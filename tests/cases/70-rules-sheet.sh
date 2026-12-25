@@ -123,8 +123,12 @@ if [ "$(id -u)" -ne 0 ]; then
   rs_expect "--update on a lock it cannot read is exit 2" 2 'rules-sheet\.lock cannot be read$'
   chmod 600 "$RS/scripts/rules-sheet.lock"
   if [ -s "$RS/scripts/rules-sheet.lock" ]; then rs_ok "and the lock is left as it was"; else : >"$HOOK_OUT"; rs_bad "and the lock is left as it was"; fi
+  # Unread, the document would look like one whose rules were all removed.
+  rs_copy; chmod 000 "$RS/operational-rules.md"; rs_check --update
+  rs_expect "--update with a rule document it cannot read is exit 2" 2 'operational-rules\.md cannot be read$'
+  if [ "$(grep -c . "$RS/scripts/rules-sheet.lock")" -eq 53 ]; then rs_ok "and the lock keeps all 53 lines"; else : >"$HOOK_OUT"; rs_bad "and the lock keeps all 53 lines"; fi
 else
-  echo "  - SKIP: running as root, an unreadable lock cannot be made"; SKIP=$((SKIP + 2))
+  echo "  - SKIP: running as root, an unreadable file cannot be made"; SKIP=$((SKIP + 4))
 fi
 rs_copy; rm "$RS/scripts/rules-sheet.lock"; rs_check
 rs_expect "a missing lock is exit 2, not a pass" 2 'rules-sheet\.lock is missing$'
