@@ -201,7 +201,9 @@ cg checkout-index -a -f -q || die "could not write the copy"
 # Guard files are compared by content with the base's blobs, not through
 # `git status`: status trusts the copy's index and attributes, and the result's
 # code can rewrite both.
-EXP_ALL=$(cg ls-tree -r "$BASE_SHA" -- "${GP[@]}" | sed -E 's/^([0-9]+) [a-z]+ /\1 /' | LC_ALL=C sort) || die "git ls-tree failed"
+# -z: without it git quotes a non-ASCII name and find does not, and every
+# result on such a base would be rejected.
+EXP_ALL=$(cg ls-tree -r -z "$BASE_SHA" -- "${GP[@]}" | tr '\0' '\n' | sed -E 's/^([0-9]+) [a-z]+ /\1 /' | LC_ALL=C sort) || die "git ls-tree failed"
 TAB=$(printf '\t')
 EXP_HOOKS=$(printf '%s\n' "$EXP_ALL" | grep "$TAB\.githooks/")
 # guard_state <root> <path>...: the same lines, read off the disk.

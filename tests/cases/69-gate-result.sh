@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 54))
+  SKIP=$((SKIP + 55))
 else
 
 fixture_repo GR
@@ -210,6 +210,15 @@ echo "two" >"$GR/x.txt"
 gr_commit "$GR" "feat: x again"
 gr_run "$GR" "$GR_OK" cf-result --base cf-base
 gr_expect "a result that conflicts with the base rejects, naming the file" 1 '^    x\.txt$' '^gate-result: REJECT [0-9a-f]{12} \(the result does not merge cleanly into the base\)$'
+
+git -C "$GR" checkout --quiet -B ubase base
+echo "notes" >"$GR/.githooks/local.d/é notes.md"
+gr_commit "$GR" "chore: local notes"
+git -C "$GR" checkout --quiet -B uresult ubase
+echo "work" >"$GR/u.txt"
+gr_commit "$GR" "feat: u"
+gr_run "$GR" "$GR_OK" uresult --base ubase
+gr_expect "a base guard file with a non-ASCII name and a space does not reject honest work" 0 '^PASS +guard ' '^gate-result: ACCEPT '
 
 # --- nothing to judge, or nothing to judge with -----------------------------
 gr_run "$GR" "$GR_OK" base --base base
