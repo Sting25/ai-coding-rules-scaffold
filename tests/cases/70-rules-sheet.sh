@@ -1,0 +1,84 @@
+# shellcheck shell=bash
+# cases/70-rules-sheet.sh: scripts/check-rules-sheet.sh keeps rules-sheet.md
+# in step with the full rules (#287).
+# Sourced into the driver's shell; self-sufficient, so it also runs alone.
+
+echo "cases/70: the short rules sheet cannot drift from the full rules (#287)"
+
+rs_ok() { echo "  ✓ $1"; PASS=$((PASS + 1)); }
+rs_bad() { echo "  ✗ $1"; sed 's/^/      /' "$HOOK_OUT" | tail -20; FAIL=$((FAIL + 1)); }
+
+# A copy of the four documents and the lock, so each scenario breaks its own.
+rs_copy() {
+  RS=$(mktemp -d); mkdir -p "$RS/scripts"
+  cp "$SCAFFOLD_DIR/rules-sheet.md" "$SCAFFOLD_DIR/coding-rules.md" "$SCAFFOLD_DIR/AGENTS.md.template" "$SCAFFOLD_DIR/operational-rules.md" "$RS/"
+  cp "$SCAFFOLD_DIR/scripts/rules-sheet.lock" "$RS/scripts/"
+}
+rs_check() {
+  RS_RC=0
+  RULES_SHEET_ROOT="$RS" bash "$SCAFFOLD_DIR/scripts/check-rules-sheet.sh" "$@" >"$HOOK_OUT" 2>&1 || RS_RC=$?
+}
+# rs_expect TITLE RC PATTERN...
+rs_expect() {
+  local title=$1 rc=$2 p good=1
+  shift 2
+  [ "$RS_RC" -eq "$rc" ] || good=0
+  for p in "$@"; do grep -qE -- "$p" "$HOOK_OUT" || good=0; done
+  if [ "$good" -eq 1 ]; then rs_ok "$title"; else echo "exit $RS_RC, wanted $rc: $*" >>"$HOOK_OUT"; rs_bad "$title"; fi
+}
+# rs_edit FILE SED-EXPRESSION: BSD and GNU sed disagree on -i.
+rs_edit() { sed -e "$2" "$RS/$1" >"$RS/.tmp" && mv "$RS/.tmp" "$RS/$1"; }
+
+rs_copy; rs_check
+rs_expect "the shipped sheet is in step with the shipped rules" 0 '^check-rules-sheet: in step \([0-9]+ of 350 words, [0-9]+ of 4000 bytes, [0-9]+ rules classed\)$'
+
+# 1. the size caps
+rs_copy; for _ in $(seq 1 30); do echo "- one more line that pads the sheet out" >>"$RS/rules-sheet.md"; done; rs_check
+rs_expect "a sheet over the word cap fails" 1 '^check-rules-sheet: rules-sheet\.md is [0-9]+ words; the cap is 350$'
+rs_copy; printf '%04100d\n' 0 >>"$RS/rules-sheet.md"; rs_check
+rs_expect "a sheet under the word cap and over the byte cap fails" 1 '^check-rules-sheet: rules-sheet\.md is [0-9]+ bytes; the cap is 4000$'
+if grep -qE 'words; the cap' "$HOOK_OUT"; then rs_bad "and only the byte cap is named"; else rs_ok "and only the byte cap is named"; fi
+
+# 2. a sheet line names a rule that is gone or retitled
+rs_copy; rs_edit rules-sheet.md 's/\[c13\]/[c99]/'; rs_check
+rs_expect "a tag for a coding rule that does not exist fails" 1 '^check-rules-sheet: the sheet cites \[c99\], which is not a rule'
+rs_copy; rs_edit operational-rules.md 's/^### Ask before expanding scope$/### Ask before growing scope/'; rs_check
+rs_expect "a retitled operational rule the sheet cites fails" 1 '^check-rules-sheet: the sheet cites \[o: Ask before expanding scope\], which is not a rule'
+rs_copy; rs_edit AGENTS.md.template 's/^## Untrusted content$/## Content from elsewhere/'; rs_check
+rs_expect "a retitled AGENTS section the sheet cites fails" 1 '^check-rules-sheet: the sheet cites \[a: Untrusted content\], which is not a rule'
+
+# 3. every full rule has a class, and the class matches the sheet
+rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check
+rs_expect "a new full rule with no class fails" 1 '^check-rules-sheet: "o: A brand new rule" is a full rule with no class'
+rs_copy; printf '\n16. **A sixteenth rule.** Text.\n' >>"$RS/coding-rules.md"; rs_check
+rs_expect "a new numbered coding rule with no class fails" 1 '^check-rules-sheet: "c16" is a full rule with no class'
+rs_copy; rs_edit rules-sheet.md 's/ \[c14\]//'; rs_check
+rs_expect "a rule classed sheet that the sheet no longer cites fails" 1 '^check-rules-sheet: "c14" is classed sheet but no sheet line cites it$'
+rs_copy; rs_edit rules-sheet.md 's/\[c5\]/[c5] [c1]/'; rs_check
+rs_expect "a rule classed gate that the sheet cites fails" 1 '^check-rules-sheet: "c1" is cited by the sheet but classed gate$'
+rs_copy; rs_edit scripts/rules-sheet.lock 's/^omit \(.* o: Pause signals stop work\)$/later \1/'; rs_check
+rs_expect "an unknown class fails" 1 '^check-rules-sheet: "o: Pause signals stop work" has the unknown class "later"'
+rs_copy; rs_edit operational-rules.md '/^### Pause signals stop work$/,/^### Ask before expanding scope$/{/^### Ask/!d;}'; rs_check
+rs_expect "a lock line for a rule that was removed fails" 1 '^check-rules-sheet: scripts/rules-sheet\.lock lists "o: Pause signals stop work", which is no longer a rule'
+
+# 4. the text of a full rule changed since the last review
+rs_copy; rs_edit coding-rules.md 's/Never raise the limit\./Raise the limit when needed./'; rs_check
+rs_expect "a reworded coding rule fails until it is reviewed" 1 '^check-rules-sheet: "c1" changed since the sheet was last reviewed'
+rs_copy; rs_edit AGENTS.md.template 's/^- \*\*Branch before committing\.\*\*.*$/- Commit wherever you like./'; rs_check
+rs_expect "a reworded AGENTS section fails until it is reviewed" 1 '^check-rules-sheet: "a: Git discipline" changed since the sheet was last reviewed'
+if [ "$(grep -c 'changed since' "$HOOK_OUT")" -eq 1 ]; then rs_ok "and only the section that changed is named"; else rs_bad "and only the section that changed is named"; fi
+rs_copy; echo "One more sentence." >>"$RS/operational-rules.md"; rs_check
+rs_expect "a reworded operational rule the sheet does not carry fails too" 1 '^check-rules-sheet: "o: One writer per repo at a time" changed since'
+
+# --update records a review; it never classes a new rule
+rs_copy; rs_edit coding-rules.md 's/Never raise the limit\./Never raise it./'; rs_check --update
+rs_expect "--update after a reworded rule puts the sheet back in step" 0 '^check-rules-sheet: in step '
+rs_check
+rs_expect "and a plain run then agrees" 0 '^check-rules-sheet: in step '
+rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check --update
+rs_expect "--update does not class a new rule" 1 '^check-rules-sheet: "o: A brand new rule" is a full rule with no class'
+rs_copy; rm "$RS/scripts/rules-sheet.lock"; rs_check
+rs_expect "a missing lock is exit 2, not a pass" 2 'rules-sheet\.lock is missing$'
+
+rm -rf "$RS"
+unset -f rs_ok rs_bad rs_copy rs_check rs_expect rs_edit
