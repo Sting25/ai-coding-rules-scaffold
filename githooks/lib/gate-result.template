@@ -113,30 +113,37 @@ rm -rf "$COPY/.git/hooks"
 printf '%s\n' "${ALT[@]}" >"$COPY/.git/objects/info/alternates"
 cg() { git -C "$COPY" "$@"; }
 cg cat-file -e "$RESULT_SHA^{commit}" 2>/dev/null || die "the copy cannot read commit $RESULT_SHA"
-MB=$(cg merge-base "$BASE_SHA" "$RESULT_SHA" 2>/dev/null) || die "$RESULT_DESC shares no history with $BASE"
-echo "gate-result: result $RESULT_DESC (${RESULT_SHA:0:12}), base $BASE (${BASE_SHA:0:12}), merge base ${MB:0:12}"
+cg merge-base "$BASE_SHA" "$RESULT_SHA" >/dev/null 2>&1 || die "$RESULT_DESC shares no history with $BASE"
+echo "gate-result: judging the merge of $RESULT_DESC (${RESULT_SHA:0:12}) into $BASE (${BASE_SHA:0:12})"
 echo "gate-result: the checks and their settings come from $BASE, not from the result"
-if [ "$(cg rev-list --count "$MB..$RESULT_SHA")" -eq 0 ]; then
-  echo "gate-result: the result adds no commits to $BASE, so there is no work to judge"
-  REASONS+=("the result adds no commits to the base")
+# The merge is what lands. A diff against one merge base misses a guard change
+# made behind a second one, and a branch can pass alone and break on merging.
+case $(cg merge-tree -h 2>&1 || true) in *--write-tree*) ;; *) die "git 2.38 or newer is needed (git merge-tree --write-tree)" ;; esac
+MT_RC=0
+MT=$(cg merge-tree --write-tree --name-only --no-messages "$BASE_SHA" "$RESULT_SHA" 2>&1) || MT_RC=$?
+MERGED=${MT%%$'\n'*}
+if [ "$MT_RC" -eq 1 ]; then
+  echo "gate-result: the result does not merge cleanly into $BASE. Conflicts in:"
+  printf '%s\n' "$MT" | sed -e 1d -e 's/^/    /'
+  REASONS+=("the result does not merge cleanly into the base")
+  verdict
+fi
+if [ "$MT_RC" -ne 0 ]; then die "git merge-tree failed: $MT"; fi
+if [ "$MERGED" = "$(cg rev-parse "$BASE_SHA^{tree}")" ]; then
+  echo "gate-result: merging the result changes nothing in $BASE, so there is no work to judge"
+  REASONS+=("the result changes nothing")
   verdict
 fi
 
-# The merge base's manifest too, so a guard file the base has since dropped is
-# still watched.
 GP=(.githooks .scaffold.toml)
-for rev in "$BASE_SHA" "$MB"; do
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    case $p in .githooks/*|.scaffold.toml) continue ;; esac
-    dup=0
-    for q in "${GP[@]}"; do if [ "$q" = "$p" ]; then dup=1; break; fi; done
-    [ "$dup" -eq 1 ] || GP+=("$p")
-  done <<EOF
-$(cg show "$rev:.githooks/.scaffold-manifest" 2>/dev/null | sed -e 's/\r$//' -e '/^#/d' -e '/^[[:space:]]*$/d' | sed -E 's/^[^ ]+ +[^ ]+ +//')
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  case $p in .githooks/*|.scaffold.toml) continue ;; esac
+  GP+=("$p")
+done <<EOF
+$(cg show "$BASE_SHA:.githooks/.scaffold-manifest" 2>/dev/null | sed -e 's/\r$//' -e '/^#/d' -e '/^[[:space:]]*$/d' | sed -E 's/^[^ ]+ +[^ ]+ +//')
 EOF
-done
-GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$MB" "$RESULT_SHA" -- "${GP[@]}") || die "git diff failed"
+GUARD_DIFF=$(cg --literal-pathspecs diff --no-renames --name-status "$BASE_SHA" "$MERGED" -- "${GP[@]}") || die "git diff failed"
 if [ -n "$GUARD_DIFF" ]; then
   n=$(printf '%s\n' "$GUARD_DIFF" | grep -c .)
   printf '%-12s %-26s %s\n' FAIL guard "the result changes $n guard file(s). A guard change is its own reviewed change to $BASE:"
@@ -147,14 +154,14 @@ else
 fi
 
 # Plumbing, not checkout and commit: those run hooks (a global core.hooksPath).
-cg read-tree "$RESULT_SHA" || die "git read-tree failed"
+cg read-tree "$MERGED" || die "git read-tree failed"
 cg --literal-pathspecs rm -r -q --cached --ignore-unmatch -- "${GP[@]}" >/dev/null || die "could not drop the result's guard files"
 cg ls-tree -r -z "$BASE_SHA" -- "${GP[@]}" | cg update-index -z --index-info || die "could not restore the base's guard files"
 TREE=$(cg write-tree) || die "git write-tree failed"
 HEAD_SHA=$RESULT_SHA
-if [ "$TREE" != "$(cg rev-parse "$RESULT_SHA^{tree}")" ]; then
+if [ "$TREE" != "$(cg rev-parse "$RESULT_SHA^{tree}")" ] || ! cg merge-base --is-ancestor "$BASE_SHA" "$RESULT_SHA"; then
   HEAD_SHA=$(GIT_AUTHOR_NAME=gate-result GIT_AUTHOR_EMAIL=gate-result@localhost GIT_COMMITTER_NAME=gate-result GIT_COMMITTER_EMAIL=gate-result@localhost \
-    cg commit-tree "$TREE" -p "$RESULT_SHA" -m "gate-result: guard files as on the base") || die "git commit-tree failed"
+    cg commit-tree "$TREE" -p "$BASE_SHA" -p "$RESULT_SHA" -m "gate-result: the result merged into the base") || die "git commit-tree failed"
 fi
 { cg update-ref refs/heads/gate-result "$HEAD_SHA" && cg symbolic-ref HEAD refs/heads/gate-result; } || die "could not point the copy at the result"
 cg checkout-index -a -f -q || die "could not write the copy"

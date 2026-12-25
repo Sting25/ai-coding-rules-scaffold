@@ -53,7 +53,7 @@ gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$
 
 if [ "$GR_UNREACHABLE" -eq 0 ]; then
   echo "  - SKIP: a tool under test is reachable on the isolated PATH"
-  SKIP=$((SKIP + 40))
+  SKIP=$((SKIP + 43))
 else
 
 fixture_repo GR
@@ -80,7 +80,7 @@ gr_expect "a clean result is accepted: guard PASS, the gates PASS, exit 0" 0 \
 gr_expect "the header says whose checks ran" 0 '^gate-result: the checks and their settings come from base, not from the result'
 git -C "$GR" branch main base
 gr_run "$GR" "$GR_OK" good
-gr_expect "with no --base, main is found" 0 ', base main \(' '^gate-result: ACCEPT '
+gr_expect "with no --base, main is found" 0 ' into main \(' '^gate-result: ACCEPT '
 git -C "$GR" branch -D main >/dev/null
 gr_rc=0
 ( cd "$GR" && git show base:.githooks/lib/gate-result | env PATH="$GR_OK:$GR_B" bash -s -- good --base base ) >"$HOOK_OUT" 2>&1 || gr_rc=$?
@@ -150,9 +150,43 @@ gr_commit "$GR" "chore: upgrade"
 gr_run "$GR" "$GR_OK" good --base base2
 gr_expect "a guard file the BASE changed after the branch was cut does not reject" 0 '^PASS +guard ' '^gate-result: ACCEPT '
 
+# --- what is judged is the merge into the base ------------------------------
+# The base tightened a setting (mb-u) and took a feature (mb-f). The result
+# merges mb-u into mb-f and keeps mb-f's setting: two merge bases, and against
+# either one alone the revert does not show.
+git -C "$GR" checkout --quiet -B mb-u base
+printf '\n[rules.size]\nmax = 300\n' >>"$GR/.scaffold.toml"
+gr_commit "$GR" "chore: tighten size"
+git -C "$GR" checkout --quiet -B mb-f base
+echo "feature" >"$GR/f.txt"
+gr_commit "$GR" "feat: f"
+git -C "$GR" checkout --quiet -B mb-main mb-u
+git -C "$GR" merge --quiet --no-ff --no-commit mb-f >/dev/null 2>&1
+gr_commit "$GR" "chore: merge f"
+git -C "$GR" checkout --quiet -B mb-result mb-f
+git -C "$GR" merge --quiet --no-ff --no-commit mb-u >/dev/null 2>&1
+git -C "$GR" checkout --quiet mb-f -- .scaffold.toml
+echo "more" >"$GR/g.txt"
+gr_commit "$GR" "feat: g"
+gr_run "$GR" "$GR_OK" mb-result --base mb-main
+gr_expect "a guard revert hidden behind a second merge base rejects" 1 '^FAIL +guard ' '^    M[[:space:]]+\.scaffold\.toml$'
+git -C "$GR" checkout --quiet -B cf-base base
+echo "one" >"$GR/x.txt"
+gr_commit "$GR" "feat: x"
+gr_branch cf-result
+echo "two" >"$GR/x.txt"
+gr_commit "$GR" "feat: x again"
+gr_run "$GR" "$GR_OK" cf-result --base cf-base
+gr_expect "a result that conflicts with the base rejects, naming the file" 1 '^    x\.txt$' '^gate-result: REJECT [0-9a-f]{12} \(the result does not merge cleanly into the base\)$'
+
 # --- nothing to judge, or nothing to judge with -----------------------------
 gr_run "$GR" "$GR_OK" base --base base
-gr_expect "a result with no commits beyond the base rejects" 1 'adds no commits to base' '^gate-result: REJECT '
+gr_expect "a result with no commits beyond the base rejects" 1 'changes nothing in base' '^gate-result: REJECT [0-9a-f]{12} \(the result changes nothing\)$'
+gr_branch empty
+echo "tmp" >"$GR/tmp.txt"; gr_commit "$GR" "feat: tmp"
+git -C "$GR" rm --quiet tmp.txt; gr_commit "$GR" "revert: tmp"
+gr_run "$GR" "$GR_OK" empty --base base
+gr_expect "commits that add up to no change are not work" 1 '^gate-result: REJECT [0-9a-f]{12} \(the result changes nothing\)$'
 gr_run "$GR" "$GR_OK" good --base bare0
 gr_expect "a base with no committed install exits 2" 2 'bare0 has no committed \.githooks/\.scaffold-manifest'
 gr_run "$GR" "$GR_OK"
@@ -172,7 +206,7 @@ printf 'def g() -> int:\n    return 2\n' >"$GR_AGENT/w/b.py"
 gr_commit "$GR_AGENT/w" "feat: add b"
 git -C "$GR" checkout --quiet base
 gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
-gr_expect "--from judges the HEAD of another clone, whose commit this repository has never seen" 0 'result HEAD of .*/w \(' '^gate-result: ACCEPT '
+gr_expect "--from judges the HEAD of another clone, whose commit this repository has never seen" 0 'merge of HEAD of .*/w \(' '^gate-result: ACCEPT '
 mkdir -p "$GR_AGENT/w/__pycache__"; : >"$GR_AGENT/w/__pycache__/b.cpython-312.pyc"
 gr_run "$GR" "$GR_OK" --from "$GR_AGENT/w" --base base
 gr_expect "an untracked tool cache in the agent's clone is not uncommitted work" 0 '^gate-result: ACCEPT '
