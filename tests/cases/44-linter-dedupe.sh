@@ -210,9 +210,10 @@ cp "$LD_TMP/pf/frontend.keep" .forbidden-patterns/frontend.txt
 
 # 44j. The duplicated predicates have not drifted from pre-commit.template. The
 #      two files are separate scripts, so this pins the shared lines verbatim.
+# ld_pin <what> <text> [file]: the hook's JS probes live in lib/tool-detect (#285).
 ld_pin() {
   local what=$1 text=$2
-  if grep -qF -- "$text" "$SCAFFOLD_DIR/githooks/pre-commit.template" \
+  if grep -qF -- "$text" "$SCAFFOLD_DIR/githooks/${3:-pre-commit.template}" \
      && grep -qF -- "$text" "$SCAFFOLD_DIR/githooks/lib/scaffold-config.template"; then
     echo "  ✓ pre-commit and scaffold-config agree on $what"; PASS=$((PASS + 1))
   else
@@ -221,8 +222,8 @@ ld_pin() {
 }
 ld_pin "the ruff config test" '[ -f ruff.toml ] || [ -f pyproject.toml ]'
 ld_pin "the eslint config test" '[ -f eslint.config.js ] || [ -f package.json ]'
-ld_pin "the node and npx presence test" 'command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1'
-ld_pin "the node resolve probe" "node -e \"require.resolve('"
+ld_pin "the node and npx presence test" 'command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1' lib/tool-detect.template
+ld_pin "the node resolve probe" "node -e \"require.resolve('" lib/tool-detect.template
 # The ruff tool lookup is no longer duplicated: both call the shared resolver.
 ld_pin "the shared ruff resolver call" 'py_tool ruff'
 ld_pin "sourcing the shared resolver" '/py-tool"'

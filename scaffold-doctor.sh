@@ -478,6 +478,8 @@ else
   note "refusals are recorded in $RL_DIR/scaffold-blocks.log ($RL_N line(s)); summarise with \`npx ai-coding-rules-scaffold blocks\` (or scaffold-blocks.sh from your scaffold checkout)"
 fi
 
+if declare -F doctor_tools >/dev/null; then doctor_tools; fi  # gate tools (#285); before parity, which stays last
+
 # --- 10. worktree parity (advisory; notes only, defined in the checks module) ---
 if declare -F doctor_worktree_parity >/dev/null; then
   section "worktree parity (advisory)"

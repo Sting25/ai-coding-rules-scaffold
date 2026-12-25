@@ -27,7 +27,11 @@ done
 # runs before the exit, with the tool's arguments in "$@".
 rg_stub() {
   mkdir -p "$1"
-  printf '#!/bin/sh\n%s\nexit %s\n' "${4:-:}" "$3" >"$1/$2"
+  # Every stub answers a version query first, so lib/tool-preflight (the
+  # `tools` stage) reads a version it accepts: 999.0.0 from --version, 10.1.1
+  # (the Stryker pin) from node -p, 3.7.0 (the mutmut pin) from python3.
+  # shellcheck disable=SC2016  # the stub expands $1 and $* when it runs, not here
+  printf '#!/bin/sh\ncase "$1" in --version|version) echo "stub 999.0.0"; exit 0 ;; -p) echo 10.1.1; exit 0 ;; esac\ncase "$*" in *mutmut*) echo 3.7.0; exit 0 ;; esac\n%s\nexit %s\n' "${4:-:}" "$3" >"$1/$2"
   chmod +x "$1/$2"
 }
 # rg_run <dir> <extra-path-dir or -> [args...]: run the installed command.
@@ -316,7 +320,7 @@ cp "$RG/.githooks/lib/run-gates" "$RG_NOGIT/.githooks/lib/run-gates"
 rg_run "$RG_NOGIT" "$RG_OKBIN"
 rg_expect "outside a git repository is exit 2" 2 'not inside a git repository'
 fixture_repo RG_EMPTY; mkdir -p "$RG_EMPTY/.githooks/lib"
-cp "$RG/.githooks/lib/run-gates" "$RG_EMPTY/.githooks/lib/run-gates"
+cp "$RG/.githooks/lib/run-gates" "$RG/.githooks/lib/tool-detect" "$RG_EMPTY/.githooks/lib/"
 git -C "$RG_EMPTY" add -A; git -C "$RG_EMPTY" commit --quiet -m "init"
 rg_run "$RG_EMPTY" -
 rg_expect "a run in which no stage checked anything fails and says so" 1 'no stage checked anything'
@@ -332,12 +336,12 @@ else rg_bad "the doctor reports a deleted run-gates as a gap"; fi
 rm -rf "$RG_OKBIN" "$RG_BADBIN" "$RG_RUFFONLY" "$RG_JSBIN" "$RG_NOGIT"
 fi
 
-# --- the two predicates copied from the hook stay identical -----------------
-rg_fn() { awk -v f="$1" '$0 == f "() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$2"; }
-for rg_f in js_tool_installed prettier_config_present; do
-  rg_a=$(rg_fn "$rg_f" "$SCAFFOLD_DIR/githooks/pre-commit.template")
-  rg_b=$(rg_fn "$rg_f" "$SCAFFOLD_DIR/githooks/lib/run-gates.template")
-  if [ -n "$rg_a" ] && [ "$rg_a" = "$rg_b" ]; then rg_ok "$rg_f is identical in pre-commit and run-gates"
-  else echo "$rg_f differs between pre-commit.template and run-gates.template" >"$HOOK_OUT"; rg_bad "$rg_f is identical in pre-commit and run-gates"; fi
+# --- the shared predicates live in ONE file, lib/tool-detect ----------------
+for rg_f in pre-commit.template lib/run-gates.template; do
+  # shellcheck disable=SC2016  # a literal line of the template, not an expansion
+  if grep -qF '. "$LIB/tool-detect"' "$SCAFFOLD_DIR/githooks/$rg_f" \
+     && ! grep -qE '^(js_tool_installed|prettier_config_present|eslint_declared|phpcs_declared)\(\)' "$SCAFFOLD_DIR/githooks/$rg_f"; then
+    rg_ok "$rg_f sources lib/tool-detect and keeps no copy of its predicates"
+  else echo "$rg_f does not source tool-detect, or defines its own copy" >"$HOOK_OUT"; rg_bad "$rg_f sources lib/tool-detect and keeps no copy of its predicates"; fi
 done
 rm -rf "$RG_B"

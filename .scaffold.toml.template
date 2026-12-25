@@ -117,3 +117,29 @@
 # exclude = ["build/*", "reports/*.xml"]
 # reason  = "the suite writes its reports there; they are cleaned by the next job"
 # by      = "the team lead"
+#
+# ── Local fail-closed mode ─────────────────────────────────────────────────
+# By default a gate whose tool is missing on this machine (ruff, eslint,
+# prettier, TypeScript, php, phpcs, gitleaks) is recorded as skipped and the
+# commit is allowed, because CI runs the same gate. Where no CI stands behind
+# the commit (an agent worker, a machine whose non-interactive PATH lacks the
+# tool), uncomment this and every gate that could not run blocks the commit,
+# with the install command in the message. A rule disabled above, and a tool
+# this project never asked for, still do not block.
+# `.githooks/lib/tool-preflight` lists every tool the installed gates need.
+# The values are "error" and "skip" (the default; "warn", "off" and false mean
+# the same); any other value, an empty one included, is reported and treated
+# as "error". This file is committed, so a commit that turns the
+# mode off shows in its diff. Where the committer must not be able to do that,
+# set SCAFFOLD_GATE_STRICT=1 in that machine's environment instead: it fails
+# every gate that could not run and no file in the repository switches it off.
+#
+# [gates]
+# missing-tool = "error"
+#
+# tool-preflight also reports a tool older than the oldest version the gates
+# were measured to work with. Raise or lower a minimum per tool ("0" removes
+# it); the two exact pins of the mutation checks cannot be changed here.
+#
+# [tools.min]
+# ruff = "0.15.0"

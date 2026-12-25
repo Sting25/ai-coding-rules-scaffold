@@ -42,8 +42,8 @@
 # shown as PASS but does not count as "something was checked": when no stage
 # checked anything the command fails.
 #
-# js_tool_installed and prettier_config_present are the pre-commit hook's own
-# predicates, kept identical on purpose (tests/cases/67 diffs the two copies).
+# "Is it installed / does this project use it" comes from lib/tool-detect, the
+# same file the pre-commit hook sources.
 # bash 3.2-safe: no mapfile, no associative arrays.
 set -uo pipefail
 unset CDPATH
@@ -200,32 +200,17 @@ else
   record PASS0 committed "nothing staged, modified or untracked (untracked tool caches ignored)"
 fi
 
-# --- predicates shared with the pre-commit hook -----------------------------
-js_tool_installed() {
-  if command -v node >/dev/null 2>&1 && command -v npx >/dev/null 2>&1 \
-     && node -e "require.resolve('$1/package.json')" >/dev/null 2>&1; then
-    return 0
-  fi
-  return 1
-}
-
-prettier_config_present() {
-  local c
-  for c in .prettierrc .prettierrc.json .prettierrc.json5 .prettierrc.yaml \
-           .prettierrc.yml .prettierrc.toml .prettierrc.js .prettierrc.mjs \
-           .prettierrc.cjs .prettierrc.ts .prettierrc.mts .prettierrc.cts \
-           prettier.config.js prettier.config.mjs prettier.config.cjs \
-           prettier.config.ts prettier.config.mts prettier.config.cts; do
-    if [ -f "$c" ]; then
-      return 0
-    fi
-  done
-  if [ -f package.json ] && command -v node >/dev/null 2>&1 \
-     && node -e 'process.exit(Object.prototype.hasOwnProperty.call(require("./package.json"), "prettier") ? 0 : 1)' >/dev/null 2>&1; then
-    return 0
-  fi
-  return 1
-}
+# --- predicates shared with the pre-commit hook (lib/tool-detect) -----------
+[ -r "$LIB/tool-detect" ] || { echo "run-gates: .githooks/lib/tool-detect is missing; re-run install.sh" >&2; exit 2; }
+# shellcheck source=githooks/lib/tool-detect.template
+. "$LIB/tool-detect"
+# The machine itself: every tool the installed gates need, present and new
+# enough (lib/tool-preflight). Not counted as "something was checked".
+if [ -x "$LIB/tool-preflight" ]; then
+  TP_OUT="$TMPD/tools.out"
+  if "$LIB/tool-preflight" >"$TP_OUT" 2>&1 </dev/null; then record PASS0 tools "every tool the installed gates need is present and new enough" "$TP_OUT"
+  else record FAIL tools "a tool an installed gate needs is missing, too old or unverified" "$TP_OUT"; fi
+fi
 
 PY_TOOL_CMD=()
 if [ -r "$LIB/py-tool" ]; then
@@ -234,11 +219,6 @@ if [ -r "$LIB/py-tool" ]; then
 else
   py_tool() { return 1; }
 fi
-python_project() { [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.py ]; }
-vitest_declared() {
-  [ -f package.json ] && { grep -q '"vitest"' package.json \
-    || grep -qE '"test"[[:space:]]*:[[:space:]]*"[^"]*vitest' package.json; }
-}
 count_tracked() { tr '\0' '\n' <"$ALL_LIST" | grep -cE "$1" || true; }
 rule_state() {
   local s=""
@@ -270,7 +250,7 @@ if [ -f .githooks/.scaffold-manifest ]; then
     mname=${mpath##*/}; mname=${mname#check-}; mname=${mname%.yml}
     record DID-NOT-RUN "$mname" "$mpath is recorded in .githooks/.scaffold-manifest and is now missing (re-run install.sh with the flag that installs it; if removing it was deliberate, delete its line from the manifest)"
   done <<EOF_MANIFEST
-$(awk '{ sub(/\r$/, "") } $3 ~ /^\.githooks\/lib\/check-[a-z-]+$/ || $3 ~ /^\.github\/workflows\/(coverage|gitleaks|zizmor)\.yml$/ { print $3 }' .githooks/.scaffold-manifest)
+$(awk '{ sub(/\r$/, "") } $3 ~ /^\.githooks\/lib\/(check-[a-z-]+|tool-preflight)$/ || $3 ~ /^\.github\/workflows\/(coverage|gitleaks|zizmor)\.yml$/ { print $3 }' .githooks/.scaffold-manifest)
 EOF_MANIFEST
 fi
 if [ -d .githooks/local.d ]; then
@@ -315,10 +295,7 @@ fi
 # Applies when eslint is configured, declared (the lockfile covers a transitive
 # install) or resolvable; a package.json kept for other tooling is not an
 # eslint project. lint.yml runs eslint whenever it resolves.
-if [ -f eslint.config.js ] || [ -f eslint.config.mjs ] || [ -f eslint.config.cjs ] || [ -f eslint.config.ts ] \
-   || { [ -f package.json ] && grep -qE '"eslint(Config)?"[[:space:]]*:' package.json; } \
-   || { [ -f package-lock.json ] && grep -q '"node_modules/eslint"' package-lock.json; } \
-   || js_tool_installed eslint; then
+if eslint_declared || js_tool_installed eslint; then
   if [ ${#SC_JS[@]} -eq 0 ]; then record N/A eslint "no JS/TS files in scope"
   elif js_tool_installed eslint; then run_tool eslint npx --no-install eslint -- "${SC_JS[@]}"
   else record DID-NOT-RUN eslint "eslint is not installed in this project's node_modules (npm install)"; fi
@@ -355,8 +332,7 @@ if [ ${#SC_PHP[@]} -gt 0 ]; then
   fi
   # Configured, declared (composer.lock covers a transitive install) or
   # installed: lint.yml runs vendor/bin/phpcs whenever it is there.
-  if [ -f phpcs.xml ] || [ -f phpcs.xml.dist ] || [ -x vendor/bin/phpcs ] \
-     || grep -qs 'php_codesniffer' composer.json composer.lock; then
+  if phpcs_declared || [ -x vendor/bin/phpcs ]; then
     if [ -x vendor/bin/phpcs ]; then run_tool phpcs ./vendor/bin/phpcs -- "${SC_PHP[@]}"
     elif command -v phpcs >/dev/null 2>&1; then run_tool phpcs phpcs -- "${SC_PHP[@]}"
     else record DID-NOT-RUN phpcs "phpcs is not installed (looked in vendor/bin and PATH)"; fi

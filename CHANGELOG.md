@@ -8,6 +8,31 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **Local fail-closed mode and a tool preflight (#285).** By default nothing
+  changes: a gate whose tool is missing is still recorded as skipped and the
+  commit is allowed. Two additions for machines with no CI behind the commit:
+  - `.scaffold.toml` `[gates] missing-tool = "error"` makes the pre-commit hook
+    block when a gate could not run, and print the install command for the
+    missing tool. A rule disabled in `.scaffold.toml` and a tool the project
+    never asked for still do not block: eslint with no config file, no
+    `eslint` key in `package.json` and no lockfile entry, or phpcs with no
+    ruleset and no coding-standard package in `composer.json`.
+    An unrecognised value is reported and treated as `"error"`.
+  - New `githooks/lib/tool-preflight.template`, installed as
+    `.githooks/lib/tool-preflight`. It lists each tool the installed gates
+    need as `ok`, `missing`, `too-old`, `wrong-version` (the two exact pins of
+    the mutation checks) or `unknown-version`, and exits 1 unless every line
+    is `ok`. Minimums were measured against the shipped configs: ruff 0.8.0,
+    eslint 9.35.0, gitleaks 8.20.0, jq 1.4, and Node 20.16 where a TypeScript
+    test-guard check is installed. `[tools.min]` in `.scaffold.toml` raises,
+    lowers or removes one.
+  - `scaffold-doctor` runs the preflight in a new "tools" section: a note by
+    default, a gap when the mode is on. `run-gates` runs it as a `tools`
+    stage, so a too-old tool fails the verdict.
+  - The "is it installed, does this project use it" tests moved out of the
+    hook and `run-gates` into one sourced file, `.githooks/lib/tool-detect`.
+    The hook needs it: a hand-copied install must copy it too (COMPONENTS.md
+    entry 1).
 - **`run-gates`: one command runs every installed gate and gives one verdict
   (#284).** New `githooks/lib/run-gates.template`, installed as
   `.githooks/lib/run-gates`. It runs the hook's scanners, `local.d` checks,

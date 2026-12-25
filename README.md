@@ -280,6 +280,20 @@ To run every installed gate at once (the hook's scanners, the linters, the type 
 
 Commit first: the verdict covers committed work. It prints one line per stage (`PASS`, `FAIL` or `DID-NOT-RUN`) and exits non-zero when any stage failed or did not run: a stage whose tool is missing is reported as `DID-NOT-RUN`, not as a pass. It is one entry point that a person, a CI job or an orchestrator judging an agent's work can all call. The shipped CI workflows still run their own steps. With `--coverage-gate`, the `patch-coverage` stage can fail but cannot yet pass outside CI.
 
+By default a gate whose tool is not installed (ruff, eslint, prettier, TypeScript, php, phpcs, gitleaks) is skipped locally with a note, and CI runs it. On a machine with no CI behind the commit, such as an agent worker, that gate never runs. Two things close that:
+
+```sh
+.githooks/lib/tool-preflight     # each tool the installed gates need: ok, missing or too-old
+```
+
+```toml
+# .scaffold.toml: a gate that could not run blocks the commit, with the install command
+[gates]
+missing-tool = "error"
+```
+
+The preflight exits non-zero unless every tool is `ok`. The mode is off unless you set it. A rule you disabled in `.scaffold.toml`, and a tool your project never asked for, do not block.
+
 Want to confirm the guardrails are actually wired up, not just present? `scaffold-doctor.sh` is not installed into your project, so run `npx ai-coding-rules-scaffold doctor` from inside your project (works no matter how you installed); or, if you have a git clone of this scaffold repo, run `<path to that clone>/scaffold-doctor.sh` with your project as the working directory. See [Check whether it's armed](./TECHNICAL.md#check-whether-its-armed) in TECHNICAL.md for what it checks.
 
 ## Platform notes
