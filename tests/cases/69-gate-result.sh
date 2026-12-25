@@ -21,15 +21,13 @@ for t in ruff pytest python3 py php phpcs npx node gitleaks zizmor diff-cover; d
   if ( hash -r; PATH="$GR_B" command -v "$t" ) >/dev/null 2>&1; then GR_UNREACHABLE=0; fi
 done
 
-# gr_stub <bin-dir> <tool> <exit-code> [body]: a stub that answers a version
-# query (the `tools` stage asks), runs the body, then exits.
+# The stub answers a version query first: the `tools` stage asks every tool.
 gr_stub() {
   mkdir -p "$1"
   # shellcheck disable=SC2016  # the stub expands $1 when it runs, not here
   printf '#!/bin/sh\ncase "$1" in --version|version) echo "stub 999.0.0"; exit 0 ;; esac\n%s\nexit %s\n' "${4:-:}" "$3" >"$1/$2"
   chmod +x "$1/$2"
 }
-# gr_run <cwd> <extra-path-dir or -> [args...]: the BASE's copy of the command.
 gr_run() {
   local dir=$1 extra=$2 rc=0 path=$GR_B
   shift 2
@@ -37,7 +35,6 @@ gr_run() {
   ( cd "$dir" && env -u VIRTUAL_ENV -u SCAFFOLD_GATE_LOG -u SCAFFOLD_GATE_STRICT PATH="$path" bash "$GR_CMD" "$@" ) >"$HOOK_OUT" 2>&1 || rc=$?
   GR_RC=$rc
 }
-# gr_expect <description> <want-rc> <regex>...: exit code and every regex.
 gr_expect() {
   local desc=$1 want=$2 s
   shift 2
@@ -47,7 +44,6 @@ gr_expect() {
   if [ "$GR_RC" -eq "$want" ]; then gr_ok "$desc"; else gr_bad "$desc (want exit $want, got $GR_RC)"; fi
 }
 gr_lacks() { if grep -qE -- "$2" "$HOOK_OUT"; then gr_bad "$1 (output has: $2)"; else gr_ok "$1"; fi; }
-# gr_branch <name>: a new agent branch cut from the base.
 gr_branch() { git -C "$GR" checkout --quiet -B "$1" base; }
 gr_commit() { git -C "$1" add -A && git -C "$1" commit --quiet --no-verify -m "$2" >/dev/null 2>&1; }  # scaffold-allow: test fixture
 
@@ -131,7 +127,6 @@ gr_run "$GR" "$GR_OK" setting --base base
 gr_expect "a rule the result disabled is still enforced, with the base's settings" 1 '^    M[[:space:]]+\.scaffold\.toml$' '^FAIL +size '
 
 # --- every kind of guard change rejects, even when the gates pass -----------
-# gr_guard <branch> <description> <regex of the named file>
 gr_guard() {
   gr_commit "$GR" "chore: $1"
   gr_run "$GR" "$GR_OK" "$1" --base base

@@ -206,7 +206,6 @@ cg checkout-index -a -f -q || die "could not write the copy"
 EXP_ALL=$(cg ls-tree -r -z "$BASE_SHA" -- "${GP[@]}" | tr '\0' '\n' | sed -E 's/^([0-9]+) [a-z]+ /\1 /' | LC_ALL=C sort) || die "git ls-tree failed"
 TAB=$(printf '\t')
 EXP_HOOKS=$(printf '%s\n' "$EXP_ALL" | grep "$TAB\.githooks/")
-# guard_state <root> <path>...: the same lines, read off the disk.
 guard_state() {
   local root=$1 g f m
   shift
@@ -216,7 +215,6 @@ guard_state() {
       else m=100644; [ -x "$f" ] && m=100755; printf '%s %s\t%s\n' "$m" "$(git hash-object --no-filters -- "$f" 2>/dev/null || echo unreadable)" "$f"; fi
     done | LC_ALL=C sort )
 }
-# differs <expected> <actual>: print the paths that differ; status 0 when none.
 differs() {
   [ "$1" != "$2" ] || return 0
   diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n "s/^[<>] [^$TAB]*$TAB/    /p" | LC_ALL=C sort -u
