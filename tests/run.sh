@@ -140,7 +140,7 @@ CASE_FLOORS=(
   "67-run-gates.sh:65"
   "68-tool-preflight.sh:94"
   "69-gate-result.sh:65"
-  "70-rules-sheet.sh:48"
+  "70-rules-sheet.sh:50"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and
