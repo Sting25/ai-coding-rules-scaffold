@@ -102,12 +102,24 @@ rs_check
 rs_expect "and a plain run then agrees" 0 '^check-rules-sheet: in step '
 rs_copy; printf '\n### A brand new rule\n\nDo the new thing.\n' >>"$RS/operational-rules.md"; rs_check --update
 rs_expect "--update does not class a new rule" 1 '^check-rules-sheet: "o: A brand new rule" is a full rule with no class'
+rs_copy; printf '%s' "$(cat "$RS/scripts/rules-sheet.lock")" >"$RS/scripts/rules-sheet.lock"; rs_edit coding-rules.md 's/Never raise the limit\./Never raise it./'; rs_check --update
+rs_expect "--update keeps a last lock line that has no newline" 0 '^check-rules-sheet: in step .* 53 rules classed\)$'
+rs_copy; rs_edit operational-rules.md '/^### Pause signals stop work$/,/^### Ask before expanding scope$/{/^### Ask/!d;}'; rs_check --update
+rs_expect "--update says which line it dropped" 0 '^check-rules-sheet: dropped "o: Pause signals stop work" from the lock' '^check-rules-sheet: in step '
 rs_copy; rs_check --frobnicate
 rs_expect "an unknown mode is exit 2" 2 '^usage: check-rules-sheet\.sh '
 rs_copy; rm "$RS/operational-rules.md"; rs_check
 rs_expect "a missing rule document is exit 2" 2 'operational-rules\.md is missing$'
 rs_copy; : >"$RS/coding-rules.md"; : >"$RS/AGENTS.md.template"; : >"$RS/operational-rules.md"; rs_check
 rs_expect "documents with no rules in them are not in step" 1 'is not a rule in the full documents'
+if [ "$(id -u)" -ne 0 ]; then
+  rs_copy; chmod 000 "$RS/scripts/rules-sheet.lock"; rs_check --update
+  rs_expect "--update on a lock it cannot read is exit 2" 2 'rules-sheet\.lock cannot be read$'
+  chmod 600 "$RS/scripts/rules-sheet.lock"
+  if [ -s "$RS/scripts/rules-sheet.lock" ]; then rs_ok "and the lock is left as it was"; else : >"$HOOK_OUT"; rs_bad "and the lock is left as it was"; fi
+else
+  echo "  - SKIP: running as root, an unreadable lock cannot be made"; SKIP=$((SKIP + 2))
+fi
 rs_copy; rm "$RS/scripts/rules-sheet.lock"; rs_check
 rs_expect "a missing lock is exit 2, not a pass" 2 'rules-sheet\.lock is missing$'
 

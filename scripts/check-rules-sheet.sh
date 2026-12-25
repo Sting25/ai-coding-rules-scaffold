@@ -71,15 +71,22 @@ done)
 
 if [ "$MODE" = --list ]; then printf '%s\n' "$NOW"; exit 0; fi
 [ -f "$LOCK" ] || { echo "check-rules-sheet: $LOCK is missing" >&2; exit 2; }
+[ -r "$LOCK" ] || { echo "check-rules-sheet: $LOCK cannot be read" >&2; exit 2; }
 
 if [ "$MODE" = --update ]; then
   tmp=$(mktemp) || exit 2
-  while read -r class _ id; do
+  # "|| [ -n ... ]": a last line with no newline is still a line.
+  while read -r class _ id || [ -n "$class" ]; do
     [ -n "$class" ] || continue
     fp=$(printf '%s\n' "$NOW" | awk -v id="$id" '{ f = $1; sub(/^[^ ]+ /, ""); if ($0 == id) print f }')
-    if [ -n "$fp" ]; then printf '%s %s %s\n' "$class" "$fp" "$id"; fi
+    if [ -n "$fp" ]; then printf '%s %s %s\n' "$class" "$fp" "$id"
+    else echo "check-rules-sheet: dropped \"$id\" from the lock: it is no longer a rule" >&2; fi
   done <"$LOCK" >"$tmp"
-  mv "$tmp" "$LOCK"
+  if ! mv "$tmp" "$LOCK"; then
+    rm -f "$tmp"
+    echo "check-rules-sheet: could not write $LOCK" >&2
+    exit 2
+  fi
   exec "$0"
 fi
 [ "$MODE" = check ] || { echo "usage: check-rules-sheet.sh [--list|--update]" >&2; exit 2; }
@@ -127,7 +134,7 @@ while read -r fp id; do
     || bad "\"$id\" changed since the sheet was last reviewed: re-read it, fix the sheet if needed, then run scripts/check-rules-sheet.sh --update"
 done <<<"$NOW"
 
-while read -r _ _ id; do
+while read -r _ _ id || [ -n "$id" ]; do
   [ -n "$id" ] || continue
   printf '%s\n' "$NOW" | cut -d' ' -f2- | grep -qxF -- "$id" \
     || bad "scripts/rules-sheet.lock lists \"$id\", which is no longer a rule in the full documents"
