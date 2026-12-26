@@ -8,6 +8,17 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **An opt-in coverage ratchet by uncovered-line count (#289).**
+  `install.sh --coverage-ratchet` installs
+  `.githooks/lib/check-coverage-ratchet` and turns the coverage gate on. It
+  holds the uncovered lines and the measured files of each directory to a
+  committed `.coverage-baseline`: a change that removes a test and raises a
+  count fails. `--update` lowers the baseline; a raise, or a file leaving the
+  report, needs `--update --allow-raise "<reason>"`, and the reason is checked
+  against the base branch's baseline so a hand edit does not pass. It runs as
+  a step of `coverage.yml` and a `run-gates` stage, not in the pre-commit
+  hook. It has not been measured on a real project's history; TECHNICAL.md
+  lists that with the other limits.
 - **An opt-in duplicate-code gate on the lines a change adds (#288).**
   `install.sh --duplication-gate` installs `.githooks/lib/check-duplication`
   and `.github/workflows/duplication.yml`. It fails when a run of 8 or more
