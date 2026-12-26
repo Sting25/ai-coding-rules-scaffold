@@ -347,6 +347,8 @@ remove_if_unmodified ".githooks/lib/check-gitleaks"  "$SCAFFOLD_DIR/githooks/lib
 # Opt-in CI patch-coverage gate (only present if installed with --coverage-gate;
 # installed INSTEAD OF tests.yml above, so at most one of the two exists).
 remove_if_unmodified ".github/workflows/coverage.yml" "$SCAFFOLD_DIR/.github/workflows/coverage.yml.template"
+# Opt-in coverage ratchet (--coverage-ratchet, #289). .coverage-baseline is the project's own record and stays.
+remove_if_unmodified ".githooks/lib/check-coverage-ratchet" "$SCAFFOLD_DIR/githooks/lib/check-coverage-ratchet.template"
 # Opt-in gitleaks CI workflow (only present if installed with --gitleaks-ci).
 remove_if_unmodified ".github/workflows/gitleaks.yml" "$SCAFFOLD_DIR/.github/workflows/gitleaks.yml.template"
 # Opt-in dependency-review CI gate (only present if installed with

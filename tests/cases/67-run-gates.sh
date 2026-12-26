@@ -235,6 +235,17 @@ rg_run "$RG" "$RG_OKBIN" --base base
 # diff-cover is half of coverage.yml; its other half (unmeasured changed files)
 # has no local form yet, so a green diff-cover must not read as a pass.
 rg_expect "a passing diff-cover alone is DID-NOT-RUN, never PASS" 1 '^DID-NOT-RUN +patch-coverage +diff-cover passed at 100%, but' '0 failed, 1 did not run'
+# The opt-in ratchet (#289) is a stage only where its script is installed.
+if grep -q 'coverage-ratchet' "$HOOK_OUT"; then echo "  ✗ no coverage-ratchet stage without the script"; FAIL=$((FAIL + 1)); else echo "  ✓ no coverage-ratchet stage without the script"; PASS=$((PASS + 1)); fi
+cp "$SCAFFOLD_DIR/githooks/lib/check-coverage-ratchet.template" "$RG/.githooks/lib/check-coverage-ratchet"; chmod +x "$RG/.githooks/lib/check-coverage-ratchet"
+rg_commit "$RG" "ci: coverage ratchet"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "the ratchet stage fails while there is no baseline" 1 '^FAIL +coverage-ratchet +exit 1'
+echo '<coverage/>' >"$RG/empty.xml"; ( cd "$RG" && .githooks/lib/check-coverage-ratchet --update empty.xml >/dev/null ); rm -f "$RG/empty.xml"
+rg_commit "$RG" "ci: coverage baseline"
+rg_run "$RG" "$RG_OKBIN" --base base
+rg_expect "and with one it ran on the reports of the test stage" 1 '^PASS0? +coverage-ratchet '
+git -C "$RG" rm --quiet .githooks/lib/check-coverage-ratchet .coverage-baseline; rg_commit "$RG" "ci: drop the ratchet"
 rm -f "$RG/.github/workflows/coverage.yml"; rg_stub "$RG_OKBIN" pytest 0
 rg_commit "$RG" "ci: drop coverage gate"
 

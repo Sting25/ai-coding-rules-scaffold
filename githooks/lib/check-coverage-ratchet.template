@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# .githooks/lib/check-coverage-ratchet: uncovered lines per directory may go
+# down, never up (#289).
+#
+#   check-coverage-ratchet [--base <commit>] [--ci] <cobertura.xml>...
+#   check-coverage-ratchet --update [--base <commit>] [--allow-raise "<reason>"] <cobertura.xml>...
+#
+# Opt-in (install.sh --coverage-ratchet). Patch coverage only looks at the
+# lines a change touches, so deleting a test for untouched code stays green
+# there. This counts uncovered lines and measured files per directory from the
+# Cobertura reports the test run wrote, and holds them against .coverage-baseline:
+#
+#   - The measurement must equal the baseline. A count that fell fails too,
+#     until --update lowers the baseline, or the slack could be spent later.
+#   - With --base, the baseline may not be worse than the one at <commit>: more
+#     uncovered lines, fewer measured files, or a new directory with uncovered
+#     lines each need a reason on that line, written by --update --allow-raise
+#     and not the reason the base already had. The raise is then in the diff.
+#     --update takes the same --base, so it and the check agree on "worse".
+#
+# A file that leaves the report lowers the uncovered count, which is why the
+# number of measured files is held as well.
+#
+# Exit 0 clean, 1 on a finding, 2 when it could not judge.
+set -euo pipefail
+unset CDPATH
+case $0 in */*) _sd=${0%/*}; [ -n "$_sd" ] || _sd=/ ;; *) _sd=. ;; esac
+SELF_DIR="$(cd "$_sd" && pwd)"
+GS="$SELF_DIR/gate-status"
+CONFIG_BIN="$SELF_DIR/scaffold-config"
+BASELINE=".coverage-baseline"
+cfg() { [ -x "$CONFIG_BIN" ] || return 0; "$CONFIG_BIN" "$@" 2>/dev/null || true; }
+refuse() { echo "error: $1" >&2; [ ! -x "$SELF_DIR/refusal-log" ] || "$SELF_DIR/refusal-log" check-coverage-ratchet "$2" "" 2 --say b || true; exit 2; }
+USAGE='usage: check-coverage-ratchet [--base <commit>] [--ci] [--update [--allow-raise "<reason>"]] <cobertura.xml>...'
+
+BASE=""; CI_MODE=0; UPDATE=0; REASON=""; REASON_SET=0; REPORTS=()
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --base) [ "$#" -ge 2 ] || refuse "--base needs a commit" usage; BASE=$2; shift 2 ;;
+    --allow-raise) [ "$#" -ge 2 ] || refuse "--allow-raise needs a reason" usage; REASON=$2; REASON_SET=1; shift 2 ;;
+    --ci) CI_MODE=1; shift ;;
+    --update) UPDATE=1; shift ;;
+    -*) refuse "$USAGE" usage ;;
+    *) REPORTS+=("$1"); shift ;;
+  esac
+done
+[ "${#REPORTS[@]}" -gt 0 ] || refuse "no coverage report given. $USAGE" no-report
+case "$REASON" in *[$'\t\n\r']*) refuse "the reason cannot hold a tab or a line break" usage ;; esac
+REASON="${REASON#"${REASON%%[! ]*}"}"; REASON="${REASON%"${REASON##*[! ]}"}"
+if [ "$REASON_SET" -eq 1 ] && [ -z "$REASON" ]; then refuse "--allow-raise needs a reason, not an empty one" usage; fi
+if [ "$REASON_SET" -eq 1 ] && [ "$UPDATE" -eq 0 ]; then refuse "--allow-raise only goes with --update" usage; fi
+# The reports are named from where the caller stands; the baseline lives at the top.
+for i in "${!REPORTS[@]}"; do
+  [ -f "${REPORTS[$i]}" ] || refuse "coverage report ${REPORTS[$i]} is missing" no-report
+  # An empty file has no record for the reader to call damaged.
+  [ -s "${REPORTS[$i]}" ] || refuse "coverage report ${REPORTS[$i]} is empty" bad-report
+  case "${REPORTS[$i]}" in /*) ;; *) REPORTS[i]="$PWD/${REPORTS[$i]}" ;; esac
+done
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
+if [ -z "$TOP" ] || ! cd "$TOP"; then refuse "not inside a work tree" no-worktree; fi
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-coverage-ratchet.XXXXXX") || exit 2
+trap 'rm -rf "$TMP"' EXIT
+status() { local rc=0; "$GS" coverage-ratchet "$@" || rc=$?; exit "$rc"; }
+
+STATE=$(cfg rule-state coverage-ratchet); [ -n "$STATE" ] || STATE=error
+[ "$STATE" != disabled ] || status skipped 0 "disabled: .scaffold.toml [rules.coverage-ratchet]"
+
+# "<uncovered> TAB <files> TAB <directory>" per directory, from every report.
+# One tag per record, so the layout of the XML does not matter. Lines inside
+# <methods> repeat the class's own lines and are left out. A line measured
+# twice (two runs of one file) is covered if either run covered it.
+LC_ALL=C awk '
+  function attr(rec, name,   re, v) {
+    re = "[ \t\r\n]" name "=\"[^\"]*\""
+    if (!match(rec, re)) return ""
+    v = substr(rec, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
+    gsub(/&lt;/, "<", v); gsub(/&gt;/, ">", v); gsub(/&quot;/, "\"", v); gsub(/&apos;/, "\047", v); gsub(/&amp;/, "\\&", v)
+    return v
+  }
+  function dirof(f,   d) { d = f; if (!sub(/\/[^\/]*$/, "", d)) return "."; return d == "" ? "/" : d }
+  BEGIN { RS = ">" }
+  FNR == 1 { if (NR > 1 && (!closed || inm || file != "")) bad = 1; closed = 0; opened = 0; file = ""; inm = 0 }
+  {
+    t = $0; sub(/^[^<]*/, "", t)
+    if (t ~ /^<coverage([ \t\r\n\/]|$)/) { opened = 1; if (t ~ /\/$/) closed = 1 }
+    else if (t ~ /^<\/coverage/) closed = 1
+    else if (t ~ /^<methods([ \t\r\n]|$)/ && t !~ /\/$/) inm = 1
+    else if (t ~ /^<\/methods/) inm = 0
+    else if (t ~ /^<class([ \t\r\n\/]|$)/) {
+      if (inm || file != "") bad = 1
+      file = attr(t, "filename")
+      if (file == "" || file ~ /[\t\n]/) { bad = 1; file = "" } else if (!(file in seen)) { seen[file] = 1; dir = dirof(file); files[dir]++; unc[dir] += 0 }
+      q = t; if (t ~ /\/$/ && gsub(/"/, "", q) % 2 == 0) file = ""
+    }
+    else if (t ~ /^<\/class([ \t\r\n]|$)/) { if (inm) bad = 1; file = "" }
+    else if (t ~ /^<line[ \t\r\n]/ && file == "") bad = 1
+    else if (t ~ /^<line[ \t\r\n]/ && !inm) {
+      n = attr(t, "number"); h = attr(t, "hits")
+      if (n == "" || h !~ /^[0-9]+$/) bad = 1
+      else if (!((file SUBSEP n) in hit) || h + 0 > 0) hit[file SUBSEP n] = (h + 0 > 0)
+    }
+    if (!opened && t != "" && t !~ /^<[?!]/) bad = 1
+  }
+  END {
+    if (!closed || bad || inm || file != "") exit 3
+    for (k in hit) if (!hit[k]) unc[dirof(substr(k, 1, index(k, SUBSEP) - 1))]++
+    for (d in files) printf "%d\t%d\t%s\n", unc[d], files[d], d
+  }
+' "${REPORTS[@]}" >"$TMP/measured.raw" || refuse "a coverage report is damaged or is not a Cobertura report: ${REPORTS[*]}" bad-report
+LC_ALL=C sort -t "$(printf '\t')" -k3 "$TMP/measured.raw" >"$TMP/measured"
+
+# A baseline line is "<uncovered> TAB <files> TAB <directory>[ TAB <reason>]".
+valid_baseline() {
+  LC_ALL=C awk -F '\t' '{ sub(/\r$/, "") } /^#/ || /^$/ { next } NF < 3 || NF > 4 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 == "" || ($3 in seen) { exit 1 } { seen[$3] = 1 }' "$1"
+}
+if [ -L "$BASELINE" ] || { [ -e "$BASELINE" ] && [ ! -f "$BASELINE" ]; }; then refuse "$BASELINE must be a plain file" bad-baseline; fi
+UPDATE_CMD=".githooks/lib/check-coverage-ratchet --update${BASE:+ --base $BASE} <the same reports>"
+RAISE_CMD=".githooks/lib/check-coverage-ratchet --update${BASE:+ --base $BASE} --allow-raise \"<reason>\" <the same reports>"
+: >"$TMP/base"; HAVE_BASE=0
+if [ -n "$BASE" ]; then
+  BASE_SHA=$(git rev-parse --verify -q "$BASE^{commit}") || refuse "$BASE is not a commit here" bad-base
+  # ls-tree tells "not in that commit" from "could not be read".
+  BASE_ENTRY=$(git ls-tree "$BASE_SHA" -- "$BASELINE") || refuse "cannot list $BASE" base-read
+  if [ -n "$BASE_ENTRY" ]; then
+    git show "$BASE_SHA:$BASELINE" >"$TMP/base" 2>/dev/null || refuse "cannot read $BASELINE at $BASE" base-read
+    valid_baseline "$TMP/base" || refuse "$BASELINE at $BASE is damaged" bad-baseline
+    HAVE_BASE=1
+  fi
+fi
+
+if [ "$UPDATE" -eq 1 ]; then
+  : >"$TMP/current"; HAD=0
+  if [ -f "$BASELINE" ]; then
+    valid_baseline "$BASELINE" || refuse "$BASELINE is damaged: fix it by hand or restore it from git" bad-baseline
+    cp "$BASELINE" "$TMP/current"; HAD=1
+  fi
+  # "Worse" is judged against the base commit's baseline when --base names
+  # a commit that has one, as the check does; without it, against the baseline as it stands,
+  # and then a reason already written stays, since nothing here can tell
+  # whether the base still needs it.
+  # Its own file: awk tells the three inputs apart by name.
+  cp "$TMP/current" "$TMP/ref"; HAVE_REF=$HAD; REF_IS_BASE=0
+  if [ "$HAVE_BASE" -eq 1 ]; then cp "$TMP/base" "$TMP/ref"; HAVE_REF=1; REF_IS_BASE=1; fi
+  rc=0
+  # The reason goes in by the environment: awk -v would expand a backslash in it.
+  RATCHET_REASON="$REASON" LC_ALL=C awk -F '\t' -v have_ref="$HAVE_REF" -v ref_is_base="$REF_IS_BASE" -v out="$TMP/new" -v used="$TMP/used" -v kept="$TMP/kept" '
+    { sub(/\r$/, "") }
+    /^#/ || /^$/ { next }
+    FILENAME == ARGV[1] { ru[$3] = $1; rf[$3] = $2; rr[$3] = $4; sub(/^ +/, "", rr[$3]); sub(/ +$/, "", rr[$3]); next }
+    FILENAME == ARGV[2] { cu[$3] = $1; cf[$3] = $2; cr[$3] = $4; sub(/^ +/, "", cr[$3]); sub(/ +$/, "", cr[$3]); next }
+    { mu[$3] = $1; mf[$3] = $2 }
+    END {
+      reason = ENVIRON["RATCHET_REASON"]
+      for (d in ru) if (!(d in mu) && rf[d] > 0) { mu[d] = 0; mf[d] = 0 }
+      if (!ref_is_base) for (d in cu) if (!(d in mu) && cf[d] == 0 && cr[d] != "") { mu[d] = 0; mf[d] = 0 }
+      for (d in mu) {
+        r = ""
+        worse = have_ref && ((d in ru) ? (mu[d] + 0 > ru[d] + 0 || mf[d] + 0 < rf[d] + 0) : mu[d] > 0)
+        if (worse) {
+          # A reason written on this branch belongs to its own raise: a new
+          # one given for another directory must not replace it.
+          if ((d in cu) && cr[d] != "" && mu[d] + 0 <= cu[d] + 0 && mf[d] + 0 >= cf[d] + 0 && !(ref_is_base && (d in rr) && rr[d] == cr[d])) { r = cr[d]; if (reason != "" && reason != r) print d >kept }
+          else if (reason != "" && ref_is_base && (d in rr) && rr[d] == reason) { printf "  %s: the reason given is the one the base branch already has; write what changed this time\n", d; need = 1 }
+          else if (reason != "") { r = reason; print d >used }
+          else { printf "  %s: uncovered %d -> %d, files measured %d -> %d\n", d, ru[d], mu[d], rf[d], mf[d]; need = 1 }
+        } else if (!ref_is_base && (d in cu)) r = cr[d]
+        printf "%d\t%d\t%s%s\n", mu[d], mf[d], d, (r == "" ? "" : "\t" r) >out
+      }
+      exit need ? 1 : 0
+    }
+  ' "$TMP/ref" "$TMP/current" "$TMP/measured" >"$TMP/raises" || rc=$?
+  [ "$rc" -le 1 ] || refuse "the update failed" update-failed
+  if [ "$rc" -ne 0 ]; then
+    echo "✗ these directories got worse, and a worse baseline needs a reason:"
+    cat "$TMP/raises"
+    echo "  add the missing tests, or record why: $RAISE_CMD"
+    exit 1
+  fi
+  if [ -s "$TMP/kept" ]; then
+    while IFS= read -r d; do echo "note: $d keeps the reason already written for it. To change it, edit the reason text on its line of $BASELINE"; done <"$TMP/kept"
+  elif [ "$REASON_SET" -eq 1 ] && [ ! -s "$TMP/used" ]; then echo "note: nothing got worse, so the reason was not recorded"; fi
+  {
+    echo "# Coverage ratchet baseline. Written by .githooks/lib/check-coverage-ratchet --update; edit nothing but a reason by hand."
+    echo "# uncovered lines <TAB> files measured <TAB> directory [<TAB> reason for a worse count]"
+    [ ! -f "$TMP/new" ] || LC_ALL=C sort -t "$(printf '\t')" -k3 "$TMP/new"
+  } >"$TMP/baseline"
+  [ -s "$TMP/measured" ] || echo "note: the reports measure no files"
+  if [ -f "$BASELINE" ] && cmp -s "$TMP/baseline" "$BASELINE"; then echo "$BASELINE is up to date"; exit 0; fi
+  cp "$TMP/baseline" "$BASELINE"
+  echo "wrote $BASELINE: commit it"
+  exit 0
+fi
+
+if [ ! -f "$BASELINE" ]; then
+  echo "✗ $BASELINE is missing. Create it and commit it: $UPDATE_CMD"
+  status ran 1 "no baseline" 1
+fi
+valid_baseline "$BASELINE" || refuse "$BASELINE is damaged: restore it from git, then run $UPDATE_CMD" bad-baseline
+rc=0
+LC_ALL=C awk -F '\t' -v have_base="$HAVE_BASE" -v cmd="$UPDATE_CMD" -v rcmd="$RAISE_CMD" '
+  { sub(/\r$/, "") }
+  /^#/ || /^$/ { next }
+  FILENAME == ARGV[1] { mu[$3] = $1; mf[$3] = $2; next }
+  FILENAME == ARGV[2] { bu[$3] = $1; bf[$3] = $2; br[$3] = $4; sub(/^ +/, "", br[$3]); sub(/ +$/, "", br[$3]); next }
+  { ou[$3] = $1; of[$3] = $2; orr[$3] = $4; sub(/^ +/, "", orr[$3]); sub(/ +$/, "", orr[$3]) }
+  END {
+    for (d in bu) all[d] = 1
+    for (d in mu) all[d] = 1
+    for (d in all) {
+      nu = (d in mu) ? mu[d] : 0; nf = (d in mf) ? mf[d] : 0
+      if (!(d in bu)) { printf "✗ %s: %d uncovered line(s) in %d file(s), and no baseline line. Run: %s\n", d, nu, nf, cmd; bad = 1 }
+      else if (nu + 0 > bu[d] + 0) { printf "✗ %s: uncovered lines rose from %d to %d. Add the missing tests\n", d, bu[d], nu; bad = 1 }
+      else if (nf + 0 < bf[d] + 0) { printf "✗ %s: files measured fell from %d to %d. A file that leaves the report hides its uncovered lines\n", d, bf[d], nf; bad = 1 }
+      else if (nu + 0 < bu[d] + 0 || nf + 0 > bf[d] + 0) { printf "✗ %s: the baseline is out of date (uncovered %d, now %d; files %d, now %d). Lower it and commit: %s\n", d, bu[d], nu, bf[d], nf, cmd; bad = 1 }
+    }
+    if (have_base) for (d in bu) {
+      worse = (d in ou) ? (bu[d] + 0 > ou[d] + 0 || bf[d] + 0 < of[d] + 0) : bu[d] > 0
+      if (!worse) continue
+      if (br[d] == "") { printf "✗ %s: the baseline is worse than the base branch'"'"'s (uncovered %d -> %d, files %d -> %d) with no reason. Record one: %s\n", d, ou[d], bu[d], of[d], bf[d], rcmd; bad = 1 }
+      else if ((d in orr) && br[d] == orr[d]) { printf "✗ %s: the baseline is worse than the base branch'"'"'s, and its reason is the one the base already had. Record a new one: %s\n", d, rcmd; bad = 1 }
+      else printf "! %s: worse than the base branch (uncovered %d -> %d, files %d -> %d), reason: %s\n", d, ou[d], bu[d], of[d], bf[d], br[d]
+    }
+    if (have_base) for (d in ou) if (!(d in bu) && of[d] > 0) { printf "✗ %s: its baseline line was removed. A directory that is gone keeps a line with 0 files and a reason for one change. Run: %s\n", d, rcmd; bad = 1 }
+    exit bad ? 1 : 0
+  }
+' "$TMP/measured" "$BASELINE" "$TMP/base" >"$TMP/out" || rc=$?
+[ "$rc" -le 1 ] || refuse "the comparison failed" compare-failed
+
+FAILED=0; RAISES=0
+while IFS= read -r line; do
+  case "$line" in
+    "✗ "*) if [ "$STATE" = warn ]; then echo "! ${line#✗ } (warn, .scaffold.toml override)"; else FAILED=1; if [ "$CI_MODE" -eq 1 ]; then echo "::error file=$BASELINE::${line#✗ }"; else echo "$line"; fi; fi ;;
+    "! "*) RAISES=$((RAISES + 1)); if [ "$CI_MODE" -eq 1 ]; then echo "::warning file=$BASELINE::${line#! }"; else echo "$line"; fi ;;
+  esac
+done <"$TMP/out"
+CHECKED=$(LC_ALL=C grep -c '' "$TMP/measured" || true)
+NOTE=""
+[ "$RAISES" -eq 0 ] || NOTE="$RAISES directory(ies) worse than the base branch, each with a recorded reason"
+[ "$HAVE_BASE" -eq 1 ] || NOTE="${NOTE:+$NOTE; }no baseline on a base commit to compare with, so only the measurement was held to the baseline"
+if [ "$CHECKED" -eq 0 ] && [ "$FAILED" -eq 0 ]; then status empty 0 "the reports measure no files"; fi
+
+# The status line comes before the refusal log's class trailer, which stays the last line.
+rc=0; "$GS" coverage-ratchet ran "$CHECKED" "$NOTE" "$FAILED" || rc=$?
+[ "$FAILED" -eq 0 ] || [ ! -x "$SELF_DIR/refusal-log" ] || "$SELF_DIR/refusal-log" check-coverage-ratchet coverage-ratchet "$BASELINE" 1 --say a || true
+exit "$rc"

@@ -192,6 +192,13 @@ install_test_workflow_ci() {
     cp_scaffold_preserve "$SCAFFOLD_DIR/.github/workflows/coverage.yml.template" ".github/workflows/coverage.yml"
     echo "note: coverage.yml gates patch coverage (default 100% of changed lines)."
     echo "      It forces changed lines to be RUN by a test, not verified, pair with review."
+    # The ratchet (#289) is a step of coverage.yml that runs when this script
+    # is present. Refreshed once installed, like the other scaffold-owned code.
+    if [ "$COVERAGE_RATCHET" -eq 1 ] || [ -f ".githooks/lib/check-coverage-ratchet" ]; then
+      cp_scaffold "$SCAFFOLD_DIR/githooks/lib/check-coverage-ratchet.template" ".githooks/lib/check-coverage-ratchet"
+      mkx ".githooks/lib/check-coverage-ratchet"
+      [ -f .coverage-baseline ] || echo "note: the coverage ratchet fails until .coverage-baseline exists. Run the tests with coverage, then: .githooks/lib/check-coverage-ratchet --update coverage.xml (and coverage/cobertura-coverage.xml for vitest), and commit the file."
+    fi
     if [ -f ".github/workflows/tests.yml" ]; then
       if cmp -s "$SCAFFOLD_DIR/.github/workflows/tests.yml.template" ".github/workflows/tests.yml"; then
         # Only remove the stale file once it's actually backed up (mirrors
@@ -313,6 +320,7 @@ print_not_enabled_summary() {
   [ -f .github/workflows/zizmor.yml ]            || { echo "  - zizmor CI gate (audits your own GitHub Actions workflows): not enabled. Enable with ./install.sh --zizmor-ci"; any=1; }
   [ -f .github/workflows/lint-tree.yml ]         || { echo "  - whole-tree lint (advisory weekly check of the files lint.yml only diff-checks; files one issue): not enabled. Enable with ./install.sh --tree-lint"; any=1; }
   [ -f .github/workflows/socket-security.yml ]   || { echo "  - Socket Firewall CI gate (blocks a malicious/typosquat package at install time): not enabled. Enable with ./install.sh --socket-ci"; any=1; }
+  [ -f .githooks/lib/check-coverage-ratchet ]    || { echo "  - coverage ratchet (uncovered lines per directory may fall, never rise): not enabled. Enable with ./install.sh --coverage-ratchet"; any=1; }
   [ -f .githooks/lib/check-duplication ]         || { echo "  - duplication gate (fails when lines a change adds repeat code elsewhere in the tree): not enabled. Enable with ./install.sh --duplication-gate"; any=1; }
   [ -f .github/workflows/test-guard.yml ]        || { echo "  - test-guard CI gate (red-green: a new test must fail against the PR base before it may pass): not enabled. Enable with ./install.sh --test-guard"; any=1; }
   _pne_wired .npmrc min-release-age \

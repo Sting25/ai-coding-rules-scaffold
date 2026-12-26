@@ -25,6 +25,7 @@
 #   install.sh --claude-skill # also install an on-demand Claude Code Skill that loads coding-rules.md/operational-rules.md
 #   install.sh --all-langs  # install every language's forbidden-pattern file
 #   install.sh --coverage-gate # install the patch-coverage gate INSTEAD of the plain tests.yml (tests still run, plus a stricter check on top, see below)
+#   install.sh --coverage-ratchet # also hold uncovered lines per directory to a committed baseline (may fall, never rise); turns --coverage-gate on
 #   install.sh --no-test-workflow # opt out of installing a test-execution CI workflow at all (records a loud skip; for repos that genuinely cannot run tests in CI)
 #   install.sh --no-install # detect missing tools but never auto-run a package manager
 #   install.sh --help       # show this help
@@ -70,12 +71,11 @@ DEPENDENCY_REVIEW=0
 ZIZMOR_CI=0
 TREE_LINT=0
 SOCKET_CI=0
-TEST_GUARD=0
-DUPLICATION_GATE=0
+TEST_GUARD=0; DUPLICATION_GATE=0
 NPM_COOLDOWN=0
 CLAUDE_SKILL=0
 ALL_LANGS=0
-COVERAGE_GATE=0
+COVERAGE_GATE=0; COVERAGE_RATCHET=0
 NO_TEST_WORKFLOW=0
 NO_INSTALL=0
 
@@ -103,9 +103,10 @@ for arg in "$@"; do
     --claude-skill) CLAUDE_SKILL=1 ;;
     --all-langs)  ALL_LANGS=1 ;;
     --coverage-gate) COVERAGE_GATE=1 ;;
+    --coverage-ratchet) COVERAGE_RATCHET=1; COVERAGE_GATE=1 ;;
     --no-test-workflow) NO_TEST_WORKFLOW=1 ;;
     --no-install) NO_INSTALL=1 ;;
-    --help|-h)    sed -n '2,53p' "$0"; exit 0 ;;
+    --help|-h)    sed -n '2,54p' "$0"; exit 0 ;;
     *) echo "error: unknown argument: $arg" >&2; exit 1 ;;
   esac
 done

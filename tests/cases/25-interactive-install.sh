@@ -150,4 +150,23 @@ if [ -x "$U/.githooks/lib/check-duplication" ] && [ -f "$U/.github/workflows/dup
 else
   echo "  ✗ 'y' to the last question should install the duplication gate only"; sed 's/^/      /' "$HOOK_OUT"; FAIL=$((FAIL + 1))
 fi
+if [ ! -e "$U/.githooks/lib/check-coverage-ratchet" ] && ! grep -q -- '--coverage-ratchet)?' "$HOOK_OUT"; then
+  echo "  ✓ the coverage ratchet is not offered without the coverage gate"; PASS=$((PASS + 1))
+else
+  echo "  ✗ the coverage ratchet should not be offered without the coverage gate"; FAIL=$((FAIL + 1))
+fi
 rm -rf "$U"
+
+# (U) the coverage ratchet (#289) is asked after that, and only when the
+# coverage gate was chosen (answer 15).
+V=$(_iact_fixture)
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do printf '\n' >>"$V/answers.txt"; done
+printf 'y\nn\ny\n' >>"$V/answers.txt"
+( cd "$V" && SCAFFOLD_TTY="$V/answers.txt" "$SCAFFOLD_DIR/install.sh" --interactive --no-verify ) >"$HOOK_OUT" 2>&1 || true
+if [ -x "$V/.githooks/lib/check-coverage-ratchet" ] && [ -f "$V/.github/workflows/coverage.yml" ] \
+   && [ ! -e "$V/.githooks/lib/check-duplication" ] && [ ! -e "$V/.github/workflows/tests.yml" ]; then
+  echo "  ✓ 'y' to the coverage gate and to the ratchet question installs both"; PASS=$((PASS + 1))
+else
+  echo "  ✗ 'y' to the coverage gate and to the ratchet question should install both"; sed 's/^/      /' "$HOOK_OUT"; FAIL=$((FAIL + 1))
+fi
+rm -rf "$V"
