@@ -248,7 +248,7 @@ skip_undeclared() {
 # check-branch runs above; check-clean-tree is a CI step after the test suite.
 for check in "$LIB"/check-*; do
   [ -x "$check" ] || continue
-  case "${check##*/}" in check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts|check-branch|check-clean-tree) continue ;; esac
+  case "${check##*/}" in check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts|check-duplication|check-branch|check-clean-tree) continue ;; esac
   "$check" <"$STAGED_LIST" || FAILED=1
 done
 

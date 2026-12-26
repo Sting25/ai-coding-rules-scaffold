@@ -969,6 +969,38 @@ rm -f .github/rulesets/main-protection.json
 # then delete the ruleset in Settings > Rules > Rulesets
 ```
 
+## 21. Duplicate-code gate
+
+`check-duplication` fails a change when a run of 8 or more meaningful lines it
+adds also stands somewhere else in the tree. Moved code and duplication nobody
+touched pass. It is plain shell and awk, runs as a stage of `run-gates` and in
+a pull-request workflow, and is not part of the pre-commit hook. It compares
+text, so a copy with renamed variables is not caught. Tune it in
+`.scaffold.toml`: `[duplication] min-lines`, `[rules.duplication] exclude`.
+
+**Prerequisites:** entry 1 (`gate-status`, `scaffold-config`, `refusal-log`);
+`run-gates` for the local stage.
+
+**Blast radius:** a pull request that pastes code goes red. Nothing changes
+at commit time.
+
+```sh adopt=duplication
+cp "$SCAFFOLD/githooks/lib/check-duplication.template" .githooks/lib/check-duplication
+chmod +x .githooks/lib/check-duplication
+mkdir -p .github/workflows
+cp "$SCAFFOLD/.github/workflows/duplication.yml.template" .github/workflows/duplication.yml
+```
+
+```sh verify=duplication
+set -e
+test -x .githooks/lib/check-duplication && test -f .github/workflows/duplication.yml
+echo "verified: duplication gate present with its pull-request workflow"
+```
+
+```sh remove=duplication
+rm -f .githooks/lib/check-duplication .github/workflows/duplication.yml
+```
+
 ---
 
 ## After adopting: check what is armed

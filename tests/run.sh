@@ -96,7 +96,7 @@ CASE_FLOORS=(
   "22-large-file-guard.sh:6"
   "23-npm-cooldown.sh:5"
   "24-claude-skill.sh:5"
-  "25-interactive-install.sh:6"
+  "25-interactive-install.sh:8"
   "26-repo-adaptation-warn.sh:6"
   "27-test-guard.sh:29"
   "28-check-patterns-scope.sh:26"
@@ -141,6 +141,7 @@ CASE_FLOORS=(
   "68-tool-preflight.sh:94"
   "69-gate-result.sh:65"
   "70-rules-sheet.sh:52"
+  "71-duplication.sh:64"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and

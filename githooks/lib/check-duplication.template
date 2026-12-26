@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# .githooks/lib/check-duplication: copy-paste on the lines a change adds (#288).
+#
+#   check-duplication --base <commit> [--ci]
+#
+# Opt-in (install.sh --duplication-gate). Fails when a run of MIN or more
+# meaningful lines added since <commit> also stands somewhere else in the
+# tree as it is now. Judging against the finished tree is what makes moved
+# code pass (the old place is gone) and leaves untouched legacy duplication
+# alone (none of its lines were added).
+#
+# It compares text with the spacing squeezed, so a copy with renamed
+# variables, reordered lines or a comment added to each line is not seen. Blank lines,
+# comment-only lines and lines with fewer than four letters or digits (lone
+# brackets, `fi`, `else`) are not meaningful: they neither count toward MIN
+# nor break a run. A run is reported only when the changed files hold it more
+# often than they did at the base: moving a repeat is not adding one.
+#
+# .scaffold.toml: [duplication] min-lines (default 8); [rules.duplication]
+# disabled, severity and exclude. A `scaffold-allow: <reason>` comment on the
+# line above a repeated run passes that run.
+#
+# Exit 0 clean, 1 on a finding, 2 when it could not judge.
+set -euo pipefail
+# GIT_DIFF_OPTS outranks -U0 and would turn untouched lines into added ones.
+unset CDPATH GIT_DIFF_OPTS GIT_EXTERNAL_DIFF
+case $0 in */*) _sd=${0%/*}; [ -n "$_sd" ] || _sd=/ ;; *) _sd=. ;; esac
+SELF_DIR="$(cd "$_sd" && pwd)"
+GS="$SELF_DIR/gate-status"
+CONFIG_BIN="$SELF_DIR/scaffold-config"
+cfg() { [ -x "$CONFIG_BIN" ] || return 0; "$CONFIG_BIN" "$@" 2>/dev/null || true; }
+refuse() { echo "error: $1" >&2; [ ! -x "$SELF_DIR/refusal-log" ] || "$SELF_DIR/refusal-log" check-duplication "$2" "" 2 --say b || true; exit 2; }
+
+BASE=""; CI_MODE=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --base) [ "$#" -ge 2 ] || refuse "--base needs a commit" usage; BASE=$2; shift 2 ;;
+    --ci) CI_MODE=1; shift ;;
+    *) refuse "usage: check-duplication --base <commit> [--ci]" usage ;;
+  esac
+done
+[ -n "$BASE" ] || refuse "usage: check-duplication --base <commit> [--ci]" usage
+# .scaffold.toml is read from the current directory, and git ls-files and the
+# diff must name paths the same way: everything runs from the top.
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
+# An empty answer (inside .git, a bare repository) would make cd a no-op.
+if [ -z "$TOP" ] || ! cd "$TOP"; then refuse "not inside a work tree" no-worktree; fi
+BASE_SHA=$(git rev-parse --verify -q "$BASE^{commit}") || refuse "$BASE is not a commit here" bad-base
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-duplication.XXXXXX") || exit 2
+trap 'rm -rf "$TMP"' EXIT
+# Not exec: the trap above has to run.
+status() { local rc=0; "$GS" duplication "$@" || rc=$?; exit "$rc"; }
+
+STATE=$(cfg rule-state duplication); [ -n "$STATE" ] || STATE=error
+[ "$STATE" != disabled ] || status skipped 0 "disabled: .scaffold.toml [rules.duplication]"
+MIN=$(cfg get duplication min-lines)
+case "$MIN" in '') MIN=8 ;; *[!0-9]*) refuse "[duplication] min-lines must be a whole number, got: $MIN" invalid-min-lines ;; esac
+[ "$MIN" -ge 2 ] || refuse "[duplication] min-lines must be 2 or more, got: $MIN" invalid-min-lines
+# The scan reads the work tree and the diff reads HEAD; they must be the same thing.
+git diff --no-ext-diff --quiet HEAD -- 2>/dev/null || refuse "tracked files have uncommitted changes: this check judges the committed change" dirty
+
+# Docs, data and images repeat by nature (tables, fixtures, lock files).
+EXCLUDES=$(cfg rule-excludes duplication)
+in_scope() {
+  local g
+  case "$1" in
+    *.md|*.json|*.toml|*.yaml|*.yml|*.lock|*.txt|*.csv|*.sql|*.svg|*.png|*.jpg|*.jpeg|*.gif|*.ico|*.pdf) return 1 ;;
+  esac
+  [ -n "$EXCLUDES" ] || return 0
+  # scaffold-config path-excluded's own match, done here: a process per file is slow on a large tree.
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    # shellcheck disable=SC2254  # intentional glob match of the path against $g
+    case "$1" in $g) return 1 ;; esac
+  done <<<"$EXCLUDES"
+  return 0
+}
+odd_name() { case "$1" in *$'\n'* | *$'\t'*) return 0 ;; esac; return 1; }
+
+# The scan can only vouch for a tree it can see whole: a sparse checkout, or
+# a file git was told not to look at, hides lines the diff still counts.
+# Through a file, not a pipe: grep -q leaves at its first match, git then dies
+# of SIGPIPE, and under pipefail that reads as "no match" on a large tree.
+git ls-files -v >"$TMP/flags" || refuse "git ls-files failed" ls-files-failed
+# grep's own failure (2) must not read as "none hidden".
+rc=0; LC_ALL=C grep -q '^[a-zS] ' "$TMP/flags" || rc=$?
+case $rc in
+  1) ;;
+  0) refuse "the work tree is sparse, or has files marked skip-worktree or assume-unchanged: this check reads the whole tree" hidden-files ;;
+  *) refuse "could not read the file flags" flags-failed ;;
+esac
+# --eol gives the type of every file's work tree copy in one process, and
+# takes no colour or grep setting. Blank is a symlink or a submodule, "none"
+# an empty file or one line with no newline. "-text" is a binary to git, but
+# also any file with one stray carriage return, so grep's test (a NUL byte)
+# decides those.
+git ls-files --eol -z >"$TMP/eol" || refuse "git ls-files failed" ls-files-failed
+: >"$TMP/files"; : >"$TMP/binary"
+while IFS= read -r -d '' rec; do
+  f=${rec#*$'\t'}
+  case "${rec%%$'\t'*}" in
+    *" w/lf "*|*" w/crlf "*|*" w/mixed "*) kind=text ;;
+    *" w/-text "*) kind=maybe ;;
+    *) continue ;;
+  esac
+  if odd_name "$f" || ! in_scope "$f"; then continue; fi
+  if [ "$kind" = maybe ] && ! LC_ALL=C grep -Iq '' -- "./$f" 2>/dev/null; then printf '%s\n' "$f" >>"$TMP/binary"; continue; fi
+  printf '%s\n' "$f" >>"$TMP/files"
+done <"$TMP/eol"
+
+# Every flag here pins something a user's git config or environment could
+# change: colour, hunk merging, renames, the algorithm, drivers, pathspec magic.
+gdiff() { git --literal-pathspecs -c core.quotepath=off diff --no-color --no-ext-diff --no-textconv --text --no-renames --diff-algorithm=myers --inter-hunk-context=0 "$@"; }
+
+# Per changed file: its added lines ("<path> TAB <line>"), and its base
+# version, so the scan can tell a repeat this change made from one it moved.
+gdiff -z --name-only "$BASE_SHA" HEAD -- >"$TMP/changed" || refuse "git diff against $BASE failed" diff-failed
+: >"$TMP/added"; : >"$TMP/chead"; : >"$TMP/cbase"; mkdir "$TMP/base"; CHECKED=0; NB=0; BINARY=0
+while IFS= read -r -d '' f; do
+  in_scope "$f" || continue
+  # The lists here are line- and tab-separated, so such a name cannot be
+  # carried; one the change removed needs no judging.
+  if odd_name "$f"; then
+    git cat-file -e "HEAD:$f" 2>/dev/null || continue
+    refuse "cannot judge a changed file with a tab or newline in its name: rename it, or exclude it under [rules.duplication]" odd-name
+  fi
+  ! LC_ALL=C grep -Fxq -- "$f" "$TMP/binary" || BINARY=$((BINARY + 1))
+  if git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
+    NB=$((NB + 1))
+    git show "$BASE_SHA:$f" >"$TMP/base/$NB" 2>/dev/null || refuse "cannot read $f at $BASE" base-read
+    printf '%s\n' "$TMP/base/$NB" >>"$TMP/cbase"
+  fi
+  LC_ALL=C grep -Fxq -- "$f" "$TMP/files" || continue
+  # A clean/smudge filter lets the work tree copy differ from the commit while
+  # git calls the tree clean: the diff's line numbers would not fit the file.
+  case "$(git check-attr filter -- "$f")" in
+    *": filter: unspecified" | *": filter: unset") ;;
+    *) refuse "cannot judge $f: it has a clean/smudge filter, so its work tree copy may differ from the commit; exclude it under [rules.duplication]" filtered ;;
+  esac
+  printf '%s\n' "$f" >>"$TMP/chead"
+  gdiff -U0 "$BASE_SHA" HEAD -- "$f" >"$TMP/diff" || refuse "git diff against $BASE failed" diff-failed
+  # With -U0 a line starting "@@ " is always a hunk header: content lines start
+  # with + or -. The name goes by the environment: awk -v would read a backslash in it.
+  DUP_FILE=$f LC_ALL=C awk '/^@@ / {
+    split($3, r, ","); start = substr(r[1], 2) + 0; n = (r[2] == "" ? 1 : r[2] + 0)
+    for (i = 0; i < n; i++) printf "%s\t%d\n", ENVIRON["DUP_FILE"], start + i
+  }' "$TMP/diff" >"$TMP/one" || refuse "could not read the diff of $f" diff-parse
+  [ ! -s "$TMP/one" ] || { cat "$TMP/one" >>"$TMP/added"; CHECKED=$((CHECKED + 1)); }
+done <"$TMP/changed"
+
+BINNOTE=""
+[ "$BINARY" -eq 0 ] || BINNOTE="$BINARY changed file(s) with a NUL byte were not checked"
+if [ "$CHECKED" -eq 0 ]; then
+  status empty 0 "the change adds no lines to source files (docs, data, images and excluded paths are exempt)${BINNOTE:+; $BINNOTE}"
+fi
+
+# One pass over every file in scope. For each run of MIN meaningful lines the
+# key is their squeezed text. A key is a repeat when it sits wholly on added
+# lines, has a second, non-overlapping home, and the changed files hold it
+# more often than they did at the base (so moving a copy is not making one).
+LC_ALL=C awk -v MIN="$MIN" -v addedf="$TMP/added" -v listf="$TMP/files" -v cheadf="$TMP/chead" -v cbasef="$TMP/cbase" '
+  # A marker needs something after it, or "#define" and "--flag" read as comments.
+  function comment(s) { return s ~ /^(#( |!|$)|\/\/|\/\*|\*( |\/|$)|<!--|--( |$))/ }
+  function squeeze(s) { gsub(/[ \t\r]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+  function meaningful(s,   t) {
+    if (s == "" || comment(s)) return 0
+    # Drop ASCII spacing and punctuation, keep bytes of other scripts.
+    t = s; gsub(/[ -\/:-@\[-`{-~]/, "", t)
+    return length(t) >= 4
+  }
+  function load(path,   raw, s) {
+    n = 0; m = 0
+    # "./": awk reads a file named "-" as standard input.
+    if (path !~ /^\//) path = "./" path
+    while ((getline raw <path) > 0) {
+      n++; s = squeeze(raw)
+      if (mode == "head" && raw ~ /(^|[ \t])(#|\/\/|\/\*|<!--|--)[ \t]*scaffold-allow:[ \t]*[A-Za-z0-9]/) allow[file "\t" n] = 1
+      if (meaningful(s)) { m++; txt[m] = s; ln[m] = n }
+    }
+    close(path)
+  }
+  function flush(   i, j, key, k, allnew, same) {
+    for (i = 1; i + MIN - 1 <= m; i++) {
+      key = ""; allnew = 1; same = 1
+      for (j = i; j < i + MIN; j++) {
+        key = key txt[j] "\034"
+        if (txt[j] != txt[i]) same = 0
+        if (!((file "\t" ln[j]) in added)) allnew = 0
+      }
+      # One line said MIN times is a table or a filler, and overlaps itself.
+      if (same) continue
+      if (mode == "base") { cb[key]++; continue }
+      if (file in changed) ch[key]++
+      k = ++nwin
+      wkey[k] = key; wfile[k] = file; wfirst[k] = ln[i]; wlast[k] = ln[i + MIN - 1]; widx[k] = i; wnew[k] = allnew
+      if (!(key in home1)) home1[key] = k
+      else if (!(key in home2) && (wfile[home1[key]] != file || i - widx[home1[key]] >= MIN)) home2[key] = k
+    }
+    m = 0
+  }
+  BEGIN {
+    while ((getline line <addedf) > 0) added[line] = 1
+    while ((getline line <cheadf) > 0) changed[line] = 1
+    mode = "base"; file = ""
+    while ((getline line <cbasef) > 0) { load(line); flush() }
+    mode = "head"
+    while ((getline file <listf) > 0) { load(file); flush() }
+    for (k = 1; k <= nwin; k++) {
+      if (!wnew[k]) continue
+      key = wkey[k]
+      if (!(key in home2) || ch[key] <= cb[key]) continue
+      o = (home1[key] == k) ? home2[key] : home1[key]
+      # Merge windows that continue the run just printed.
+      if (wfile[k] == rfile && wfirst[k] <= rlast) { rlast = wlast[k]; continue }
+      emit(); rfile = wfile[k]; rfirst = wfirst[k]; rlast = wlast[k]; rother = wfile[o] ":" wfirst[o]
+    }
+    emit()
+  }
+  function emit() {
+    if (rfile == "") return
+    if ((rfile "\t" (rfirst - 1)) in allow) printf "allowed\t%s\t%d\t%d\t%s\n", rfile, rfirst, rlast, rother
+    else printf "repeat\t%s\t%d\t%d\t%s\n", rfile, rfirst, rlast, rother
+    rfile = ""
+  }
+' >"$TMP/found" || refuse "the scan failed" scan-failed
+
+ghesc() {
+  local s=$2
+  s=${s//'%'/%25}; s=${s//$'\r'/%0D}; s=${s//$'\n'/%0A}
+  if [ "$1" = prop ]; then s=${s//:/%3A}; s=${s//,/%2C}; fi
+  printf '%s' "$s"
+}
+FAILED=0; RL_FILE=""
+while IFS=$'\t' read -r kind file first last other; do
+  [ "$kind" = repeat ] || continue
+  msg="lines $first-$last, added by this change, repeat $other ($MIN or more lines): reuse that code"
+  if [ "$STATE" = warn ]; then
+    if [ "$CI_MODE" -eq 1 ]; then echo "::warning file=$(ghesc prop "$file"),line=$first::$(ghesc data "$msg")"
+    else echo "! $file: $msg (warn, .scaffold.toml override)"; fi
+  else
+    if [ "$CI_MODE" -eq 1 ]; then echo "::error file=$(ghesc prop "$file"),line=$first::$(ghesc data "$msg")"
+    else echo "✗ $file: $msg"; fi
+    FAILED=1; : "${RL_FILE:=$file}"
+  fi
+done <"$TMP/found"
+ALLOWED=$(grep -c '^allowed' "$TMP/found" || true)
+NOTE=""
+[ "$ALLOWED" -eq 0 ] || NOTE="$ALLOWED repeated run(s) passed by a scaffold-allow marker"
+[ -z "$BINNOTE" ] || NOTE="${NOTE:+$NOTE; }$BINNOTE"
+
+# The status line comes before the refusal log's class trailer, which stays the last line.
+rc=0; "$GS" duplication ran "$CHECKED" "$NOTE" "$FAILED" || rc=$?
+[ "$FAILED" -eq 0 ] || [ ! -x "$SELF_DIR/refusal-log" ] || "$SELF_DIR/refusal-log" check-duplication duplication "$RL_FILE" 1 --say a || true
+exit "$rc"

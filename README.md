@@ -131,6 +131,7 @@ Tests run in CI by default: a plain install also drops `.github/workflows/tests.
 ./install.sh --zizmor-ci    # also install the zizmor GitHub Actions audit gate (opt-in: adds a third-party pip package)
 ./install.sh --tree-lint    # also install the advisory whole-tree lint workflow (weekly and on push to main or master; files one tracking issue, never blocks a PR)
 ./install.sh --socket-ci    # also install the Socket Firewall supply-chain gate (opt-in: adds a third-party action dependency)
+./install.sh --duplication-gate # also install the copy-paste gate: fails when lines a change adds repeat code elsewhere in the tree
 ./install.sh --test-guard   # also install the red-green test-integrity gate (a new test must fail on the PR base before it may pass), plus an advisory diff-scoped mutation layer (Vitest projects get the same two checks via Stryker; a Vitest test that passes on base by design starts its title with `characterization: <reason>`)
 ./install.sh --npm-cooldown # also install .npmrc's min-release-age package cooldown (opt-in: needs npm >= 11.10.0, older npm just warns and ignores it)
 ./install.sh --claude-skill # also install an on-demand Claude Code Skill wrapping coding-rules.md/operational-rules.md
@@ -141,6 +142,8 @@ Tests run in CI by default: a plain install also drops `.github/workflows/tests.
 ./install.sh --interactive  # wizard: prompts for stack + each opt-in flag above (-i, needs a terminal)
 ./install.sh --help         # show usage
 ```
+
+With `--duplication-gate`, `.githooks/lib/check-duplication` fails a change when a run of 8 or more meaningful lines it adds also stands somewhere else in the tree (blank lines, comment-only lines and lines with fewer than four letters or digits do not count). Moved code passes, and so does duplication nobody touched, including an old repeat that a change only moves or reindents. It is opt-in, runs as a `run-gates` stage and in a pull-request workflow, and is not part of the pre-commit hook. It compares text with the spacing squeezed, so a copy with renamed variables, reordered lines or a comment added to each line is not caught: it stops the plain paste, not a determined rewrite. Docs, data and config file types (`.md`, `.json`, `.toml`, `.yaml`, `.yml`, `.lock`, `.txt`, `.csv`, `.sql`), images and PDFs are not checked. Set the number with `[duplication] min-lines` and leave paths out with `[rules.duplication] exclude` in `.scaffold.toml`. A `# scaffold-allow: <reason>` comment on the line above a repeated run passes that one run and is counted in the status line: it is for a repeat you mean to keep, such as a block of imports or a licence header. The default of 8 comes from a small sample (TECHNICAL.md has the numbers): tune it for your code.
 
 With `--test-guard`, a test that was moved to another file (with or without reformatting) is exempt from the red-green gate when its body, its class and the module-level names it uses (imports, constants, helpers, fixtures) are unchanged and the original is gone from the old location. A copy that leaves the original in place, a new parametrize case, and a test whose new file rebinds a name it uses are still checked. Names are followed through the module's own helpers and fixtures, fixtures named by string count, and a module with a star import is never exempt. The exemption is one fail-closed predicate in the CI check: if the file at the PR head cannot be read or parsed, the test stays an offender. A fixture or helper defined outside the module is not compared.
 
@@ -161,7 +164,7 @@ fixes. Your own configs (`ruff.toml`, `eslint.config.js`, `.scaffold.toml`,
 the rules docs, …) are left untouched, even by `--force` (a changed one gets a
 `kept (user-owned)` line; `--force-all` replaces them, backed up), and `.forbidden-patterns/*.txt` files
 and the CI workflows (`lint.yml`, `tests.yml`, `coverage.yml`, `gitleaks.yml`,
-`dependency-review.yml`, `zizmor.yml`, `lint-tree.yml`, `socket-security.yml`, `test-guard.yml`)
+`dependency-review.yml`, `zizmor.yml`, `lint-tree.yml`, `socket-security.yml`, `test-guard.yml`, `duplication.yml`)
 that you've edited are kept with a drift notice rather than overwritten (use
 `--force` to take the shipped version, backed up to `.scaffold-bak`). Any
 scaffold-owned file the installer does overwrite is backed up first, and if

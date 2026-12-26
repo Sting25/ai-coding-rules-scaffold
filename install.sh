@@ -19,6 +19,7 @@
 #   install.sh --zizmor-ci   # also install the zizmor GitHub Actions audit gate
 #   install.sh --tree-lint   # also install the advisory whole-tree lint workflow (weekly + push to main/master; files one tracking issue)
 #   install.sh --socket-ci   # also install the Socket Firewall supply-chain gate
+#   install.sh --duplication-gate # also install the copy-paste gate on the lines a change adds (run-gates stage + PR workflow)
 #   install.sh --test-guard  # also install the red-green test-integrity gate (a new test must fail on the PR base before it may pass)
 #   install.sh --npm-cooldown # also install .npmrc's min-release-age (delays newly published npm versions, needs npm >=11.10)
 #   install.sh --claude-skill # also install an on-demand Claude Code Skill that loads coding-rules.md/operational-rules.md
@@ -70,6 +71,7 @@ ZIZMOR_CI=0
 TREE_LINT=0
 SOCKET_CI=0
 TEST_GUARD=0
+DUPLICATION_GATE=0
 NPM_COOLDOWN=0
 CLAUDE_SKILL=0
 ALL_LANGS=0
@@ -96,13 +98,14 @@ for arg in "$@"; do
     --tree-lint)  TREE_LINT=1 ;;
     --socket-ci)  SOCKET_CI=1 ;;
     --test-guard) TEST_GUARD=1 ;;
+    --duplication-gate) DUPLICATION_GATE=1 ;;
     --npm-cooldown) NPM_COOLDOWN=1 ;;
     --claude-skill) CLAUDE_SKILL=1 ;;
     --all-langs)  ALL_LANGS=1 ;;
     --coverage-gate) COVERAGE_GATE=1 ;;
     --no-test-workflow) NO_TEST_WORKFLOW=1 ;;
     --no-install) NO_INSTALL=1 ;;
-    --help|-h)    sed -n '2,52p' "$0"; exit 0 ;;
+    --help|-h)    sed -n '2,53p' "$0"; exit 0 ;;
     *) echo "error: unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
@@ -422,6 +425,7 @@ install_opt_in_zizmor_ci
 install_opt_in_tree_lint
 install_opt_in_socket_ci
 install_opt_in_test_guard
+install_opt_in_duplication_gate
 install_opt_in_npm_cooldown
 install_opt_in_claude_skill
 
