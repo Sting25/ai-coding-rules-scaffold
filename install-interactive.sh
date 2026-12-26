@@ -97,6 +97,9 @@ run_interactive() {
     COVERAGE_GATE=0
     NO_TEST_WORKFLOW=1
   fi
+  # Asked last: an answers file written for an older wizard still lines up.
+  _ask "Install the copy-paste gate on the lines a change adds (--duplication-gate)?" N
+  DUPLICATION_GATE=$_ASK_ANS
 
   exec 3<&-
   echo >&2

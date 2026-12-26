@@ -69,6 +69,16 @@ install_opt_in_claude_skill() {
   fi
 }
 
+# --duplication-gate (#288): the copy-paste check on the lines a change adds.
+# run-gates picks the script up as a stage; the workflow runs it on the PR.
+install_opt_in_duplication_gate() {
+  [ "$DUPLICATION_GATE" -eq 1 ] || return 0
+  cp_scaffold "$SCAFFOLD_DIR/githooks/lib/check-duplication.template" ".githooks/lib/check-duplication"
+  mkx ".githooks/lib/check-duplication"
+  cp_scaffold_preserve "$SCAFFOLD_DIR/.github/workflows/duplication.yml.template" ".github/workflows/duplication.yml"
+  echo "note: check-duplication fails a change that adds 8 or more lines which also stand elsewhere in the tree ([duplication] min-lines in .scaffold.toml; tune it for your code). It runs in .githooks/lib/run-gates and on every PR, not in the pre-commit hook."
+}
+
 # --test-guard (#140 item 2, red-green, plus the advisory mutation layer
 # from #145): every NEW test must be shown failing against the PR base
 # before it may pass, and the lines a PR changed must kill at least one
@@ -303,6 +313,7 @@ print_not_enabled_summary() {
   [ -f .github/workflows/zizmor.yml ]            || { echo "  - zizmor CI gate (audits your own GitHub Actions workflows): not enabled. Enable with ./install.sh --zizmor-ci"; any=1; }
   [ -f .github/workflows/lint-tree.yml ]         || { echo "  - whole-tree lint (advisory weekly check of the files lint.yml only diff-checks; files one issue): not enabled. Enable with ./install.sh --tree-lint"; any=1; }
   [ -f .github/workflows/socket-security.yml ]   || { echo "  - Socket Firewall CI gate (blocks a malicious/typosquat package at install time): not enabled. Enable with ./install.sh --socket-ci"; any=1; }
+  [ -f .githooks/lib/check-duplication ]         || { echo "  - duplication gate (fails when lines a change adds repeat code elsewhere in the tree): not enabled. Enable with ./install.sh --duplication-gate"; any=1; }
   [ -f .github/workflows/test-guard.yml ]        || { echo "  - test-guard CI gate (red-green: a new test must fail against the PR base before it may pass): not enabled. Enable with ./install.sh --test-guard"; any=1; }
   _pne_wired .npmrc min-release-age \
     "npm install-layer cooldown (.npmrc min-release-age, delays freshly published versions)" \

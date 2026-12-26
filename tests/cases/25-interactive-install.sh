@@ -131,4 +131,23 @@ if [ ! -e "$W/.github/workflows/tests.yml" ] && [ ! -e "$W/.github/workflows/cov
 else
   echo "  ✗ declining a test-execution workflow should skip loudly, installing neither CI file"; sed 's/^/      /' "$HOOK_OUT"; FAIL=$((FAIL + 1))
 fi
+if [ ! -e "$W/.githooks/lib/check-duplication" ]; then
+  echo "  ✓ an answers file that ends before the last question leaves the duplication gate off"; PASS=$((PASS + 1))
+else
+  echo "  ✗ an answers file that ends before the last question should leave the duplication gate off"; FAIL=$((FAIL + 1))
+fi
 rm -rf "$W"
+
+# (T) the duplication gate is the LAST question (#288), after the two about
+# the test workflow, so the fifteen answers above it keep their positions.
+U=$(_iact_fixture)
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do printf '\n' >>"$U/answers.txt"; done
+printf 'y\n' >>"$U/answers.txt"
+( cd "$U" && SCAFFOLD_TTY="$U/answers.txt" "$SCAFFOLD_DIR/install.sh" --interactive --no-verify ) >"$HOOK_OUT" 2>&1 || true
+if [ -x "$U/.githooks/lib/check-duplication" ] && [ -f "$U/.github/workflows/duplication.yml" ] \
+   && [ ! -e "$U/.claude/settings.json" ] && [ -f "$U/.github/workflows/tests.yml" ]; then
+  echo "  ✓ 'y' to the last question installs the duplication gate and nothing else opt-in"; PASS=$((PASS + 1))
+else
+  echo "  ✗ 'y' to the last question should install the duplication gate only"; sed 's/^/      /' "$HOOK_OUT"; FAIL=$((FAIL + 1))
+fi
+rm -rf "$U"

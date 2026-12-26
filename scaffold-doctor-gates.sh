@@ -378,6 +378,8 @@ _pne() { note "$1"; PNE_ANY=1; }
 [ -f .github/workflows/zizmor.yml ]            || _pne "zizmor CI gate (audits your own GitHub Actions workflows): not installed. Enable with install.sh --zizmor-ci"
 [ -f .github/workflows/lint-tree.yml ]         || _pne "whole-tree lint (advisory weekly check of the files lint.yml only diff-checks): not installed. Enable with install.sh --tree-lint"
 [ -f .github/workflows/socket-security.yml ]   || _pne "Socket Firewall CI gate (blocks a malicious/typosquat package at install time): not installed. Enable with install.sh --socket-ci"
+[ -f .githooks/lib/check-duplication ]         || _pne "duplication gate (fails when lines a change adds repeat code elsewhere in the tree): not installed. Enable with install.sh --duplication-gate"
+[ ! -f .githooks/lib/check-duplication ] || [ -f .github/workflows/duplication.yml ] || note "duplication gate: check-duplication is installed but .github/workflows/duplication.yml is not, so nothing runs it on a pull request (re-run install.sh --duplication-gate)"
 [ -f .github/workflows/test-guard.yml ]        || _pne "test-guard CI gate (red-green: a new test must fail against the PR base before it may pass): not installed. Enable with install.sh --test-guard"
 [ ! -f .github/workflows/test-guard.yml ] || { [ -f .githooks/lib/check-red-green-ts ] && [ -f .githooks/lib/check-mutation-diff-ts ]; } || note "test-guard: the TypeScript twin (check-red-green-ts, check-mutation-diff-ts) is not installed; re-run install.sh --test-guard"
 [ ! -f .githooks/lib/check-red-green ] || [ -f .githooks/lib/worktree-sweep ] || note "test-guard: worktree-sweep (cleans temp worktrees a killed gate left) is not installed; re-run install.sh --test-guard"

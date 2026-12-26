@@ -57,6 +57,7 @@
     ".github/workflows/lint-tree.yml.template",
     ".github/workflows/socket-security.yml.template",
     ".github/workflows/test-guard.yml.template",
+    ".github/workflows/duplication.yml.template",
     ".npmrc.template",
     "claude-skill/coding-rules/SKILL.md.template"
   ],

@@ -232,7 +232,7 @@ for check in "$LIB"/check-*; do
   cname=${check##*/}
   case $cname in
     check-branch|check-clean-tree|check-gitleaks) continue ;;                # commit-time; after-tests; own stage below
-    check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts) continue ;;
+    check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts|check-duplication) continue ;;
   esac
   if [ ! -x "$check" ]; then
     record DID-NOT-RUN "${cname#check-}" ".githooks/lib/$cname is not executable (chmod +x, or re-run install.sh)"
@@ -445,6 +445,7 @@ guard_stage red-green python3 check-red-green "$PYP" "not a Python project"
 guard_stage mutation-diff python3 check-mutation-diff "$PYP" "not a Python project"
 guard_stage red-green-ts node check-red-green-ts "$VTD" "vitest is not declared in package.json"
 guard_stage mutation-diff-ts node check-mutation-diff-ts "$VTD" "vitest is not declared in package.json"
+guard_stage duplication bash check-duplication 1 ""
 
 # --- 6. gates only GitHub can run -------------------------------------------
 [ ! -f "$WF/dependency-review.yml" ] || record CI-ONLY dependency-review "GitHub's dependency review runs on the pull request"

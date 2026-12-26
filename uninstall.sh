@@ -370,6 +370,9 @@ remove_if_unmodified ".githooks/lib/check-mutation-diff" "$SCAFFOLD_DIR/githooks
 remove_if_unmodified ".githooks/lib/check-red-green-ts" "$SCAFFOLD_DIR/githooks/lib/check-red-green-ts.template"
 remove_if_unmodified ".githooks/lib/check-mutation-diff-ts" "$SCAFFOLD_DIR/githooks/lib/check-mutation-diff-ts.template"
 remove_if_unmodified ".githooks/lib/worktree-sweep" "$SCAFFOLD_DIR/githooks/lib/worktree-sweep.template"
+# Opt-in copy-paste gate (--duplication-gate, #288).
+remove_if_unmodified ".github/workflows/duplication.yml" "$SCAFFOLD_DIR/.github/workflows/duplication.yml.template"
+remove_if_unmodified ".githooks/lib/check-duplication" "$SCAFFOLD_DIR/githooks/lib/check-duplication.template"
 # Opt-in npm install-layer cooldown (only present if installed with
 # --npm-cooldown, #117).
 remove_if_unmodified ".npmrc" "$SCAFFOLD_DIR/.npmrc.template"

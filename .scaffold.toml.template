@@ -143,3 +143,14 @@
 #
 # [tools.min]
 # ruff = "0.15.0"
+
+# ── Duplicate-code gate (opt-in: install.sh --duplication-gate) ─────────────
+# check-duplication fails a change when a run of this many meaningful lines it
+# adds also stands elsewhere in the tree. Default 8, from a small sample: tune
+# it. Leave generated or vendored paths out with the rule's `exclude`.
+#
+# [duplication]
+# min-lines = 8
+#
+# [rules.duplication]
+# exclude = ["gen/*", "vendor/*"]

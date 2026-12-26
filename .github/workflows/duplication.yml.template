@@ -1,0 +1,56 @@
+name: duplication
+
+# Installed as `.github/workflows/duplication.yml`.
+# Installed by the scaffold's opt-in `--duplication-gate` flag.
+#
+# coding-rules.md rule 2 ("No copy-paste logic") was prose only. This runs
+# .githooks/lib/check-duplication on the pull request: it fails when a run of
+# lines the pull request adds also stands somewhere else in the tree. Code
+# that was moved, and duplication nobody touched, do not fail it.
+#
+# The threshold ([duplication] min-lines, default 8) and excluded paths
+# ([rules.duplication] exclude) live in .scaffold.toml. It compares text, so
+# a copy with renamed variables is not caught.
+#
+# `.githooks/lib/run-gates` runs the same check locally, against the base
+# branch. It is not part of the pre-commit hook: it needs a base to compare
+# with and reads the whole tree.
+#
+# Actions are pinned to a commit SHA (trailing comment = version); the SHAs
+# match lint.yml / tests.yml so Dependabot bumps them together.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  duplication:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The check diffs against the pull request's base, so it needs history.
+          fetch-depth: 0
+          persist-credentials: false  # don't leave GITHUB_TOKEN in .git/config
+
+      # Derived at run time, as in test-guard.yml: the event's base.sha goes
+      # stale while the checkout is a merge against the base branch's tip.
+      - name: Resolve base commit
+        id: base
+        run: |
+          if ! BASE_SHA=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD); then
+            echo "::error::cannot resolve origin/$GITHUB_BASE_REF or its merge-base with HEAD. The checkout needs fetch-depth: 0 and the pull request's base branch."
+            exit 1
+          fi
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: No copy-paste on the lines this pull request adds
+        env:
+          SCAFFOLD_GATE_STRICT: "1"  # a gate that could not run fails
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          chmod +x .githooks/lib/check-duplication .githooks/lib/gate-status .githooks/lib/scaffold-config .githooks/lib/refusal-log 2>/dev/null || true
+          [ -x .githooks/lib/check-duplication ] || { echo "::error::.githooks/lib/check-duplication is missing; re-run install.sh --duplication-gate"; exit 1; }
+          exec .githooks/lib/check-duplication --base "$BASE_SHA" --ci
