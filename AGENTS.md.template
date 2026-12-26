@@ -4,7 +4,7 @@ Instructions for AI coding agents in this repo (cross-tool [`AGENTS.md`](https:/
 
 ## Coding rules
 
-Rules about the code: [`coding-rules.md`](./coding-rules.md), `ruff.toml`, `eslint.config.js`. The pre-commit hook and `.github/workflows/lint.yml` enforce the tool-checkable ones.
+Rules about the code: [`coding-rules.md`](./coding-rules.md), `ruff.toml`, `eslint.config.js`. The pre-commit hook and `.github/workflows/lint.yml` enforce the tool-checkable ones. [`rules-sheet.md`](./rules-sheet.md) is the short form of all three rule files, for an agent with little context.
 
 ## Checks
 

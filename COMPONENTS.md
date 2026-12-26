@@ -453,7 +453,8 @@ is missing as `DID-NOT-RUN` until the line is gone.
 
 `coding-rules.md` and `operational-rules.md` are the rules an AI agent follows
 in your codebase; `AGENTS.md` is the short always-loaded summary that points at
-them. These are documents, not code. They are the most-adopted piece of the
+them, and `rules-sheet.md` is the short form of all three (at most 350 words)
+for a model with little context. These are documents, not code. They are the most-adopted piece of the
 scaffold and need nothing else. README "Use the rules without the rest of the
 scaffold" covers the Claude Code wiring.
 
@@ -462,6 +463,7 @@ scaffold" covers the Claude Code wiring.
 ```sh adopt=rules
 cp "$SCAFFOLD/coding-rules.md"      coding-rules.md
 cp "$SCAFFOLD/operational-rules.md" operational-rules.md
+cp "$SCAFFOLD/rules-sheet.md"       rules-sheet.md
 [ -f AGENTS.md ] || cp "$SCAFFOLD/AGENTS.md.template" AGENTS.md
 # Claude Code: make CLAUDE.md load them on session start
 [ -f CLAUDE.md ] && grep -q '@AGENTS.md' CLAUDE.md || printf '@AGENTS.md\n@coding-rules.md\n@operational-rules.md\n' >> CLAUDE.md
@@ -469,13 +471,13 @@ cp "$SCAFFOLD/operational-rules.md" operational-rules.md
 
 ```sh verify=rules
 set -e
-test -s coding-rules.md && test -s operational-rules.md && test -s AGENTS.md
+test -s coding-rules.md && test -s operational-rules.md && test -s rules-sheet.md && test -s AGENTS.md
 grep -q '@AGENTS.md' CLAUDE.md
 echo "verified: rules documents present and CLAUDE.md imports AGENTS.md"
 ```
 
 ```sh remove=rules
-rm -f coding-rules.md operational-rules.md AGENTS.md
+rm -f coding-rules.md operational-rules.md rules-sheet.md AGENTS.md
 # then delete the three @ lines from CLAUDE.md
 ```
 

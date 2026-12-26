@@ -382,6 +382,7 @@ if [ "$REMOVE_ALL" -eq 1 ]; then
   force_remove "AGENTS.md"
   force_remove "coding-rules.md"
   force_remove "operational-rules.md"
+  force_remove "rules-sheet.md"
   force_remove ".forbidden-patterns"
 fi
 
@@ -438,7 +439,7 @@ fi
 # leftover nobody can name is a leftover nobody removes.
 KEPT=""
 if [ "$REMOVE_ALL" -eq 0 ]; then
-  for kept_path in AGENTS.md coding-rules.md operational-rules.md; do
+  for kept_path in AGENTS.md coding-rules.md operational-rules.md rules-sheet.md; do
     if [ -e "$kept_path" ]; then
       KEPT="${KEPT}  ${kept_path}${NL}"
     fi

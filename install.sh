@@ -205,6 +205,7 @@ ensure_backup_gitignore
 # Always
 cp_safe "$SCAFFOLD_DIR/coding-rules.md" "coding-rules.md"
 cp_safe "$SCAFFOLD_DIR/operational-rules.md" "operational-rules.md"
+cp_safe "$SCAFFOLD_DIR/rules-sheet.md" "rules-sheet.md"
 install_agents_md   # never clobbers an existing AGENTS.md
 install_claude_md   # merges; never overwrites your CLAUDE.md
 cp_scaffold "$SCAFFOLD_DIR/githooks/pre-commit.template" ".githooks/pre-commit"
