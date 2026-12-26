@@ -8,6 +8,18 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **An opt-in duplicate-code gate on the lines a change adds (#288).**
+  `install.sh --duplication-gate` installs `.githooks/lib/check-duplication`
+  and `.github/workflows/duplication.yml`. It fails when a run of 8 or more
+  meaningful added lines also stands somewhere else in the tree; moved code
+  and untouched legacy duplication pass. Plain shell and awk, no tool to
+  install. It runs as a `run-gates` stage and on pull requests, not in the
+  pre-commit hook. `[duplication] min-lines` and `[rules.duplication]` in
+  `.scaffold.toml` tune it, and a `scaffold-allow: <reason>` comment on the
+  line above passes one run. It compares text, so a copy with renamed
+  variables is not caught. The default
+  of 8 comes from a small sample (20 merged pull requests of this repository;
+  TECHNICAL.md has the table).
 - **A short rules sheet for small-context models (#287).** New
   `rules-sheet.md`, installed at the repository root with the other rule
   documents (no flag, no Claude Code needed): the three rule files in at most

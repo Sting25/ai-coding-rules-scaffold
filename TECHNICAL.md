@@ -377,6 +377,69 @@ minimal; turn them on per project.
   "Lint baseline (whole-tree findings)", labelled `lint-baseline`, and comments
   and closes it when a later run is clean. Opt-in, advisory by design.
 
+- **Duplication gate (`install.sh --duplication-gate` →
+  `.githooks/lib/check-duplication` + `.github/workflows/duplication.yml`).**
+  Fails when a run of `min-lines` or more meaningful lines that a change adds
+  also stands somewhere else in the tree as it is after the change. For each
+  changed file it takes the added lines from `git diff` against the base, with
+  colour, hunk merging, renames, the algorithm and diff drivers set on the
+  command line so local git settings do not change the answer. It then
+  squeezes the spacing of every line of every tracked text file in scope,
+  drops blank lines, comment-only lines and lines with fewer than four letters
+  or digits, and looks for a run that sits wholly on added lines and has a
+  second, non-overlapping home. A run also has to occur more often in the
+  changed files than it did in their base versions, so moving, reindenting or
+  re-saving one copy of an old repeat is not reported as making one. Judging
+  against the finished tree is why moved code passes (its old home is gone)
+  and why duplication nobody touched never fails. It runs as the
+  `duplication` stage of `run-gates` (which needs a base branch: without one
+  the stage is `DID-NOT-RUN`) and on pull requests; not in the pre-commit
+  hook, which has no base to compare with. Opt-in.
+
+  Limits. It compares text, so a copy with renamed variables, reordered lines
+  or a comment added to each line is not caught. A change that pastes a block
+  and also edits or removes another copy of it counts as a move and passes.
+  Docs, data and config types (`.md`, `.json`, `.toml`, `.yaml`, `.yml`,
+  `.lock`, `.txt`, `.csv`, `.sql`), images, PDFs, files with a NUL byte,
+  symlinks, submodules, empty files, files with a tab or newline in the name
+  and excluded paths are neither checked nor searched, so a paste whose only other home is
+  one of them passes; a changed file left out for a NUL byte is counted in the
+  status line. Writing the same new block in two places fails in both, and so
+  does making the same large edit to both copies of an old repeat. Honest
+  repeats (a block of imports, a licence header) do fail at the default:
+  exclude the path or mark the run. A file saved with carriage-return-only
+  line endings reads as one line, so nothing in it is found. It judges the committed change against
+  the whole work tree, so these are exit 2: uncommitted changes to tracked
+  files, a sparse checkout, a file marked skip-worktree or assume-unchanged,
+  and a changed file with a tab or newline in its name (rename or exclude it).
+  `[duplication] min-lines`, `[rules.duplication] exclude`, `disabled` and
+  `severity` in `.scaffold.toml` tune it. A `scaffold-allow: <reason>` comment
+  (the reason is required) on the line above a repeated run passes that run
+  and is counted in the status line; the marker is the one the other checks
+  use, so one written for another check on that line passes this one too.
+
+  The default of 8 was chosen by running the check over this repository's last
+  20 merged pull requests, each as the change. That is a small sample (four
+  distinct repeats), so treat 8 as a starting point and tune it:
+
+  | `min-lines` | Pull requests failing (of 20) | Findings |
+  | ----------- | ----------------------------- | -------- |
+  | 4           | 5                             | 14       |
+  | 6           | 3                             | 7        |
+  | 8           | 1                             | 1        |
+  | 10          | 1                             | 1        |
+
+  At 6 the four repeats were one real copy (24 lines of shell functions
+  pasted into a second file) and three honest shapes (the start-up block of a
+  standalone script, and two pairs of similar CI steps). At 8 only the real
+  copy remained. A pull request that merged two copies of a function into one
+  shared file passed at every value. The 20 changes added 2,883 lines under
+  `tests/` with no hit, so test paths have no separate threshold. A run takes
+  1 to 2 seconds on this repository (190 files, 46,000 lines) and about 5
+  seconds on a generated tree of 3,000 files and 300,000 lines, with or
+  without an exclude set; it reads the whole tree each time, so expect it to
+  grow with the tree.
+
 - **Red-green test-integrity gate (`install.sh --test-guard` →
   `.githooks/lib/check-red-green` + `.github/workflows/test-guard.yml`).**
   Every NEW test in a PR is run against the base commit in a scratch
