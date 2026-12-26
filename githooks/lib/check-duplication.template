@@ -42,7 +42,9 @@ done
 [ -n "$BASE" ] || refuse "usage: check-duplication --base <commit> [--ci]" usage
 # .scaffold.toml is read from the current directory, and git ls-files and the
 # diff must name paths the same way: everything runs from the top.
-cd "$(git rev-parse --show-toplevel 2>/dev/null)" || refuse "not inside a work tree" no-worktree
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
+# An empty answer (inside .git, a bare repository) would make cd a no-op.
+if [ -z "$TOP" ] || ! cd "$TOP"; then refuse "not inside a work tree" no-worktree; fi
 BASE_SHA=$(git rev-parse --verify -q "$BASE^{commit}") || refuse "$BASE is not a commit here" bad-base
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-duplication.XXXXXX") || exit 2
@@ -81,9 +83,13 @@ odd_name() { case "$1" in *$'\n'* | *$'\t'*) return 0 ;; esac; return 1; }
 # Through a file, not a pipe: grep -q leaves at its first match, git then dies
 # of SIGPIPE, and under pipefail that reads as "no match" on a large tree.
 git ls-files -v >"$TMP/flags" || refuse "git ls-files failed" ls-files-failed
-if LC_ALL=C grep -q '^[a-zS] ' "$TMP/flags"; then
-  refuse "the work tree is sparse, or has files marked skip-worktree or assume-unchanged: this check reads the whole tree" hidden-files
-fi
+# grep's own failure (2) must not read as "none hidden".
+rc=0; LC_ALL=C grep -q '^[a-zS] ' "$TMP/flags" || rc=$?
+case $rc in
+  1) ;;
+  0) refuse "the work tree is sparse, or has files marked skip-worktree or assume-unchanged: this check reads the whole tree" hidden-files ;;
+  *) refuse "could not read the file flags" flags-failed ;;
+esac
 # --eol gives the type of every file's work tree copy in one process, and
 # takes no colour or grep setting. Blank is a symlink or a submodule, "none"
 # an empty file or one line with no newline. "-text" is a binary to git, but
@@ -126,6 +132,12 @@ while IFS= read -r -d '' f; do
     printf '%s\n' "$TMP/base/$NB" >>"$TMP/cbase"
   fi
   LC_ALL=C grep -Fxq -- "$f" "$TMP/files" || continue
+  # A clean/smudge filter lets the work tree copy differ from the commit while
+  # git calls the tree clean: the diff's line numbers would not fit the file.
+  case "$(git check-attr filter -- "$f")" in
+    *": filter: unspecified" | *": filter: unset") ;;
+    *) refuse "cannot judge $f: it has a clean/smudge filter, so its work tree copy may differ from the commit; exclude it under [rules.duplication]" filtered ;;
+  esac
   printf '%s\n' "$f" >>"$TMP/chead"
   gdiff -U0 "$BASE_SHA" HEAD -- "$f" >"$TMP/diff" || refuse "git diff against $BASE failed" diff-failed
   # With -U0 a line starting "@@ " is always a hunk header: content lines start
@@ -133,7 +145,7 @@ while IFS= read -r -d '' f; do
   DUP_FILE=$f LC_ALL=C awk '/^@@ / {
     split($3, r, ","); start = substr(r[1], 2) + 0; n = (r[2] == "" ? 1 : r[2] + 0)
     for (i = 0; i < n; i++) printf "%s\t%d\n", ENVIRON["DUP_FILE"], start + i
-  }' "$TMP/diff" >"$TMP/one"
+  }' "$TMP/diff" >"$TMP/one" || refuse "could not read the diff of $f" diff-parse
   [ ! -s "$TMP/one" ] || { cat "$TMP/one" >>"$TMP/added"; CHECKED=$((CHECKED + 1)); }
 done <"$TMP/changed"
 

@@ -194,6 +194,21 @@ DP_RC=0; ( cd "$DP" && GIT_DIFF_OPTS=--unified=50 .githooks/lib/check-duplicatio
 dp_lacks "nor does GIT_DIFF_OPTS asking for context lines" '^✗ old-a\.sh'
 git -C "$DP" config --unset diff.noprefix; git -C "$DP" config --unset diff.interHunkContext; git -C "$DP" config --unset diff.renames; git -C "$DP" config --unset color.ui
 
+dp_branch attributes
+dp_paste new.sh; dp_paste filtered.sh
+printf 'new.sh -diff\n' >"$DP/.gitattributes"
+dp_commit "feat: a paste in a file marked -diff"
+git -C "$DP" rm -q filtered.sh; dp_commit "chore: drop the second file"
+dp_run --base base
+dp_expect "a -diff attribute does not hide a paste" 1 '^✗ new\.sh: lines 2-13, '
+dp_paste filtered.sh
+printf 'filtered.sh filter=strip\n' >"$DP/.gitattributes"
+dp_commit "feat: a paste in a file with a filter"
+dp_run --base base
+dp_expect "a changed file with a clean/smudge filter is exit 2: its work tree copy may not be the commit" 2 '^error: cannot judge filtered\.sh: it has a clean/smudge filter'
+DP_RC=0; ( cd "$DP/.git" && ../.githooks/lib/check-duplication --base base ) >"$HOOK_OUT" 2>&1 </dev/null || DP_RC=$?
+dp_expect "inside .git it says it is not in a work tree" 2 '^error: not inside a work tree'
+
 dp_branch tab-name
 dp_paste "$(printf 'a\tb.sh')"
 dp_commit "feat: a tab in the name"

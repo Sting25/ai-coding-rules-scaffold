@@ -141,7 +141,7 @@ CASE_FLOORS=(
   "68-tool-preflight.sh:94"
   "69-gate-result.sh:65"
   "70-rules-sheet.sh:52"
-  "71-duplication.sh:61"
+  "71-duplication.sh:64"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and

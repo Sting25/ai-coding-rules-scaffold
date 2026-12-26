@@ -411,7 +411,9 @@ minimal; turn them on per project.
   line endings reads as one line, so nothing in it is found. It judges the committed change against
   the whole work tree, so these are exit 2: uncommitted changes to tracked
   files, a sparse checkout, a file marked skip-worktree or assume-unchanged,
-  and a changed file with a tab or newline in its name (rename or exclude it).
+  a changed file with a tab or newline in its name (rename or exclude it),
+  and a changed file with a clean/smudge filter, whose work tree copy may not
+  be what was committed (exclude it).
   `[duplication] min-lines`, `[rules.duplication] exclude`, `disabled` and
   `severity` in `.scaffold.toml` tune it. A `scaffold-allow: <reason>` comment
   (the reason is required) on the line above a repeated run passes that run
