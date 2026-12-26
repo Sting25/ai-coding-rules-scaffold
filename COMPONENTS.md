@@ -1001,6 +1001,47 @@ echo "verified: duplication gate present with its pull-request workflow"
 rm -f .githooks/lib/check-duplication .github/workflows/duplication.yml
 ```
 
+## 22. Coverage ratchet
+
+`check-coverage-ratchet` holds the number of uncovered lines in each directory
+to a committed file, `.coverage-baseline`. The number may fall and may not
+rise. Patch coverage (entry 4, `coverage.yml`) only looks at the lines a change
+touches, so a change that deletes a test for code it leaves alone stays green
+there; this is the check that sees it. It reads the Cobertura reports the test
+run already writes, runs as a step of `coverage.yml` and as a stage of
+`run-gates`, and is not part of the pre-commit hook.
+
+The baseline also records how many files each directory measures, because a
+file that drops out of the report takes its uncovered lines with it. A raise, a
+fall in files measured, or a new directory with uncovered lines needs a reason,
+written into the baseline by `--update --base <commit> --allow-raise "<reason>"`
+so it shows in the diff. The failure message prints the full command.
+
+**Prerequisites:** entry 1 (`gate-status`, `scaffold-config`, `refusal-log`);
+entry 4 with `coverage.yml` (it runs the tests with coverage and holds the
+step); `run-gates` for the local stage.
+
+**Blast radius:** every pull request fails until `.coverage-baseline` is
+committed. After that, a pull request that changes any directory's count fails
+until the baseline is updated in the same pull request.
+
+```sh adopt=coverage-ratchet
+cp "$SCAFFOLD/githooks/lib/check-coverage-ratchet.template" .githooks/lib/check-coverage-ratchet
+chmod +x .githooks/lib/check-coverage-ratchet
+# Then, after a test run with coverage, create the baseline and commit it:
+#   .githooks/lib/check-coverage-ratchet --update coverage.xml
+```
+
+```sh verify=coverage-ratchet
+set -e
+test -x .githooks/lib/check-coverage-ratchet
+echo "verified: coverage ratchet present"
+```
+
+```sh remove=coverage-ratchet
+rm -f .githooks/lib/check-coverage-ratchet .coverage-baseline
+```
+
 ---
 
 ## After adopting: check what is armed

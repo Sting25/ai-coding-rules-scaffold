@@ -559,7 +559,8 @@ minimal; turn them on per project.
   executed by any test (`diff-cover`, default 100% of changed lines; lower the
   `DIFF_COVER_FAIL_UNDER` env to ease adoption, then ratchet up). It deliberately
   does **not** gate on whole-repo coverage %, which lets old untested code mask
-  new gaps. Honest ceiling: it forces changed lines to be **executed** by a test,
+  new gaps (the opt-in coverage ratchet below holds a count of uncovered lines
+  per directory, not a percentage, for the case this gate cannot see). Honest ceiling: it forces changed lines to be **executed** by a test,
   never **verified** by one — an assertion-free test still counts as covered.
   Pair it with required human review; for real test-_quality_ signal, layer on
   mutation testing (see [`RECOMMENDATIONS.md`](./RECOMMENDATIONS.md), "Forcing
@@ -572,6 +573,98 @@ minimal; turn them on per project.
   `|| true`, so a red suite went green ([#71]). Only `pytest`'s exit 5 (no tests
   collected) is tolerated now, and `vitest` uses `--passWithNoTests` for the
   same case.
+
+- **Coverage ratchet (`install.sh --coverage-ratchet` →
+  `.githooks/lib/check-coverage-ratchet`, a step of `coverage.yml` and a stage
+  of `run-gates`; the flag turns `--coverage-gate` on).** Patch coverage looks
+  only at the lines a change touches. A change that deletes a test for code it
+  leaves alone adds no uncovered changed line, so it stays green there. The
+  ratchet counts uncovered lines per directory (the directory each measured
+  file sits in) from the Cobertura reports the test run wrote, and holds them
+  to a committed file, `.coverage-baseline`:
+
+  ```text
+  # uncovered lines <TAB> files measured <TAB> directory [<TAB> reason]
+  12	4	src/api
+  0	2	src/api/models
+  31	9	src/core	parser tests moved to the integration suite
+  ```
+
+  Two comparisons run on every pull request.
+
+  1. **The measurement must equal the baseline.** More uncovered lines fails.
+     Fewer also fails, with the command that lowers the baseline
+     (`check-coverage-ratchet --update <reports>`), because a baseline left
+     high is slack a later change can spend. `--update` is safe to run twice:
+     the second run writes nothing.
+  2. **The baseline may not be worse than the one on the base branch** unless
+     the line carries a reason. Worse means more uncovered lines, fewer files
+     measured, or a new directory that has uncovered lines. `--update` refuses
+     to write a worse line by itself; `--update --allow-raise "<reason>"`
+     writes it with the reason beside the directory, where a reviewer sees it
+     in the diff. Editing the number by hand does not get past this: the base
+     branch's copy is read from git, and a reason copied from the base does
+     not count for a second raise.
+
+  `--update` takes the same `--base <commit>` as the check, and the failure
+  message prints the command with it filled in. With a base, "worse" means
+  worse than the base branch's baseline, so a reason stays on a line for as
+  long as the line is above the base and is dropped when it is not. Without
+  one (or when the base commit has no baseline yet), `--update` can only
+  compare with the baseline as it stands, so it asks for a reason on a new
+  raise and leaves reasons already written alone. A reason written on the
+  branch is not replaced by a later `--allow-raise` meant for another
+  directory, and with a base `--update` says which lines kept theirs. To change one, edit
+  the reason text on its line; the reason is the only field meant to be
+  edited by hand.
+
+  The count of measured files is held because the cheapest way to lower an
+  uncovered count is to stop measuring: a path added to `.coveragerc` `omit`,
+  a file no test imports any more. A directory whose files all leave the
+  report keeps its line at 0 files for one change, with a reason, and
+  `--update --base` drops it once the base branch has that line. A renamed directory is a fall in one name and a new
+  directory in another, so it needs a reason once.
+
+  A missing report, a report cut short, or a file that is not Cobertura XML is
+  exit 2 (could not judge), never a lower count. A missing `.coverage-baseline`
+  fails with the command that creates it.
+
+  Limits, stated plainly:
+
+  - It counts lines a test **ran**, as the patch gate does. A test with no
+    assertion still covers its lines.
+  - It is opt-in, and it costs something: any pull request that changes a
+    directory's count, in either direction, must carry a baseline update, and
+    two open pull requests that both touch one directory's line will conflict
+    on `.coverage-baseline`. A team that merges many pull requests a day
+    should expect that.
+  - The comparison with the base branch needs a base. `run-gates` without a
+    base branch, or a first pull request that adds the baseline, checks the
+    measurement only and says so in its status line.
+  - It holds a count of files, not their names. A change that takes one file
+    out of measurement and adds another in the same directory keeps the count,
+    and if the new file is better covered it reads as an improvement. Holding
+    names would put every measured file in the baseline; that was not built.
+  - The report is read as text, one tag at a time. A report cut short, with
+    an unclosed class or methods element, or with a missing attribute is refused, but a forged
+    one (tags inside an XML comment, say) is not detected. The reports come
+    from the test run in the same job.
+  - Nothing stops a reviewer approving a weak reason. The reason is visible;
+    it is not judged.
+  - A line taken out of measurement inside a file that stays measured (a
+    `# pragma: no cover` comment, an exclude pattern for a kind of line) reads
+    as an improvement. The report does not say what was excluded, so the
+    ratchet cannot hold it; the comment is in the source diff for review.
+  - Directory names come from the report. coverage.py writes paths relative
+    to its `source` setting, so two source roots that hold the same relative
+    path are counted as one file. Branch coverage is not counted, only lines.
+  - A coverage run that is not repeatable (a test that only sometimes reaches
+    a line) makes this check fail by chance. Fix the test; `severity = "warn"`
+    under `[rules.coverage-ratchet]` reports without failing in the meantime.
+  - Not measured on real history. This repository is shell and writes no
+    coverage report, so the ratchet was exercised on hand-written reports
+    only. How often it asks for a baseline update on a working project is
+    unknown.
 
 Supply-chain hardening is **on by default** in the shipped CI + Dependabot
 config: `install.sh` drops a `.github/dependabot.yml` (weekly bumps of the

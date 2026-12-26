@@ -380,12 +380,14 @@ if awk '/^  guardrails:/ { g = 1 } g' "$WF/lint.yml.template" | grep -qF -- "$C5
   c56_ok "lint.yml.template sets the strict variable in the guardrails job only"
 else : >"$HOOK_OUT"; c56_bad "lint.yml.template must set $C56_STRICT in the guardrails job"; fi
 # tests.yml: pytest, vitest and one clean-tree step per job (4); coverage.yml: its
-# two test steps and one clean-tree step (3). The clean-tree steps are #219.
-for c56_w in tests:4 coverage:3; do
+# two test steps, one clean-tree step and the opt-in ratchet step (4). The
+# clean-tree steps are #219, the ratchet step #289.
+for c56_w in tests:4 coverage:4; do
   if [ "$(c56_count "$WF/${c56_w%%:*}.yml.template")" -eq "${c56_w##*:}" ] \
      && grep -qF 'gate-status pytest' "$WF/${c56_w%%:*}.yml.template" \
      && grep -qF 'gate-status vitest' "$WF/${c56_w%%:*}.yml.template" \
-     && grep -qF 'check-clean-tree --ci' "$WF/${c56_w%%:*}.yml.template"; then
+     && grep -qF 'check-clean-tree --ci' "$WF/${c56_w%%:*}.yml.template" \
+     && { [ "${c56_w%%:*}" != coverage ] || grep -qF 'exec .githooks/lib/check-coverage-ratchet --base' "$WF/coverage.yml.template"; }; then
     c56_ok "${c56_w%%:*}.yml.template: strict on the test and clean-tree steps, each ending in gate-status"
   else : >"$HOOK_OUT"; c56_bad "${c56_w%%:*}.yml.template must set strict on the pytest, vitest and clean-tree steps"; fi
 done

@@ -154,3 +154,13 @@
 #
 # [rules.duplication]
 # exclude = ["gen/*", "vendor/*"]
+
+# ── Coverage ratchet (opt-in: install.sh --coverage-ratchet) ────────────────
+# check-coverage-ratchet holds uncovered lines per directory to
+# .coverage-baseline. It has no number to tune. To take code out of it, leave
+# the path out of the coverage report itself (.coveragerc `omit`, vitest
+# `coverage.exclude`). `warn` reports without failing while a team adopts it.
+#
+# [rules.coverage-ratchet]
+# severity = "warn"
+# reason = "adopting: counts still moving"

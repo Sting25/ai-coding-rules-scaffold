@@ -100,6 +100,11 @@ run_interactive() {
   # Asked last: an answers file written for an older wizard still lines up.
   _ask "Install the copy-paste gate on the lines a change adds (--duplication-gate)?" N
   DUPLICATION_GATE=$_ASK_ANS
+  COVERAGE_RATCHET=0
+  if [ "$COVERAGE_GATE" -eq 1 ]; then
+    _ask "Hold uncovered lines per directory to a committed baseline too (--coverage-ratchet)?" N
+    COVERAGE_RATCHET=$_ASK_ANS
+  fi
 
   exec 3<&-
   echo >&2

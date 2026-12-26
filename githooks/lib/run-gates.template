@@ -232,7 +232,7 @@ for check in "$LIB"/check-*; do
   cname=${check##*/}
   case $cname in
     check-branch|check-clean-tree|check-gitleaks) continue ;;                # commit-time; after-tests; own stage below
-    check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts|check-duplication) continue ;;
+    check-red-green|check-red-green-ts|check-mutation-diff|check-mutation-diff-ts|check-duplication|check-coverage-ratchet) continue ;;
   esac
   if [ ! -x "$check" ]; then
     record DID-NOT-RUN "${cname#check-}" ".githooks/lib/$cname is not executable (chmod +x, or re-run install.sh)"
@@ -419,6 +419,12 @@ if [ "$COVERAGE" -eq 1 ]; then
     if [ "$DC_RC" -ne 0 ]; then record FAIL "patch-coverage" "diff-cover exit $DC_RC (threshold ${COV_MIN}%)" "$DC_OUT"
     else record DID-NOT-RUN "patch-coverage" "diff-cover passed at ${COV_MIN}%, but coverage.yml's unmeasured-file check only runs in CI, so this stage cannot pass here yet" "$DC_OUT"; fi
   else record DID-NOT-RUN patch-coverage "diff-cover is not installed (pip install diff-cover)"; fi
+  if [ -x "$LIB/check-coverage-ratchet" ]; then
+    RATCHET_ARGS=(); [ -z "$MB" ] || RATCHET_ARGS=(--base "$MB")
+    if [ -n "$COV_MISSING" ]; then record DID-NOT-RUN coverage-ratchet "$COV_MISSING"
+    elif [ ${#COV_REPORTS[@]} -eq 0 ]; then record DID-NOT-RUN coverage-ratchet "no coverage report was produced by the test stages"
+    else run_stage coverage-ratchet 1 /dev/null "$LIB/check-coverage-ratchet" ${RATCHET_ARGS[@]+"${RATCHET_ARGS[@]}"} "${COV_REPORTS[@]}"; fi
+  fi
 fi
 
 # --- 5. test-guard: red-green and diff-scoped mutation (opt-in) -------------

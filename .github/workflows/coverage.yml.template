@@ -447,3 +447,25 @@ jobs:
                   "COVERAGE_UNMEASURED_OK_EXT with a reason.")
               sys.exit(1)
           PY
+
+      # ── Opt-in: the coverage ratchet (install.sh --coverage-ratchet, #289) ─
+      # The gate above only sees the lines a change touches, so a change that
+      # deletes a test for code it does not touch stays green there. This holds
+      # the count of uncovered lines per directory to .coverage-baseline: it
+      # may fall, never rise without a reason written into that file. Runs only
+      # where .githooks/lib/check-coverage-ratchet is installed.
+      - name: Coverage ratchet (uncovered lines per directory may not rise)
+        if: hashFiles('.githooks/lib/check-coverage-ratchet') != ''
+        env:
+          SCAFFOLD_GATE_STRICT: "1"  # a gate that could not run fails
+        run: |
+          chmod +x .githooks/lib/check-coverage-ratchet .githooks/lib/gate-status .githooks/lib/scaffold-config .githooks/lib/refusal-log 2>/dev/null || true
+          if ! BASE_SHA=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD); then
+            echo "::error::cannot resolve origin/$GITHUB_BASE_REF or its merge-base with HEAD."
+            exit 1
+          fi
+          REPORTS=""
+          [ -f coverage.xml ] && REPORTS="$REPORTS coverage.xml"
+          [ -f coverage/cobertura-coverage.xml ] && REPORTS="$REPORTS coverage/cobertura-coverage.xml"
+          # shellcheck disable=SC2086  # REPORTS is a deliberate space-split list
+          exec .githooks/lib/check-coverage-ratchet --base "$BASE_SHA" --ci $REPORTS
