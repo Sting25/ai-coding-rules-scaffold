@@ -160,3 +160,17 @@ git add . && git commit --quiet -m "install scaffold" --no-verify  # scaffold-al
 git rm -q --ignore-unmatch tsconfig.json
 git rm -q .prettierrc.json .prettierignore vitest.config.ts
 git commit --quiet -m "isolate hook unit tests from optional tsc/prettier steps" --no-verify  # scaffold-allow: test fixture
+
+# A fresh installed project. --shell deliberately: a package.json fixture makes
+# the hook chase a JS toolchain and go red on one runner only, and that failure
+# then gets misread as a verdict on whatever was actually under test.
+doc_project() {
+  # __doc_project_dir, not "t": doc_case below also has `local t`, and a
+  # same-named local here would shadow it (dynamic scoping), so `printf -v
+  # "$1"` would bind to this function's own shadow instead of the caller's.
+  local __doc_project_var=$1 __doc_project_dir
+  fixture_repo __doc_project_dir
+  echo '#!/usr/bin/env bash' >"$__doc_project_dir/run.sh"
+  fixture_install "$__doc_project_dir" --shell --no-verify
+  printf -v "$__doc_project_var" '%s' "$__doc_project_dir"
+}
