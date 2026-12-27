@@ -8,11 +8,10 @@ on:
   pull_request:
   push:
     branches: [main]
-  # release.yml gates a version tag on this exact job. It used to carry its own
-  # bare `./tests/run.sh` with none of the tool installs below, which passed by
-  # luck until the runner started counting attempted assertions (#161): the
-  # v0.16.0 tag then failed on actionlint being absent while every PR was green.
-  # One definition of "the suite passes", called from both places.
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  # Release tags must pass both platforms before publishing.
   workflow_call:
 
 permissions:
@@ -20,10 +19,19 @@ permissions:
 
 jobs:
   test:
+    # Cancel only outdated PR runs. Preserve every release and main run.
+    concurrency:
+      group: scaffold-tests-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.os }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Run every assertion on Linux. Check BSD portability nightly,
+        # on demand and for release tags. Unknown events get both platforms.
+        os: >-
+          ${{ fromJSON((github.event_name == 'pull_request' ||
+              (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
