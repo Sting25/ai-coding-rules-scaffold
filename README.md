@@ -347,7 +347,9 @@ Want to confirm the guardrails are actually wired up, not just present? `scaffol
 ## Platform notes
 
 - **macOS / Linux:** first-class.
-- **Windows:** use Git Bash or WSL. The pre-commit hook is `bash`; Git Bash (bundled with Git for Windows) runs it fine. `chmod +x` is a no-op on NTFS, but Git for Windows treats shell scripts in `.githooks/` as executable regardless.
+- **Windows** — Open Git Bash from Git for Windows. From the scaffold checkout run `bash tests/platform.sh`. It installs shell-mode hooks in a disposable repository, checks clean and rejected commits, and verifies recovery of partially staged work. It leaves your project alone. Use WSL with Linux Git and a separate checkout in the Linux filesystem for the full Unix test harness (`bash tests/run.sh`). Keep one Git environment per checkout.
+
+For scaffold contributors, PRs and pushes to main run every Linux case plus installed-hook checks on macOS and Windows. Both protected test results require all three platforms. The complete macOS suite runs nightly, on manual dispatch and before release. A macOS-only regression outside the focused checks may surface after merge. This schedule applies to this repository, not to generated project workflows.
 
 ## License
 
