@@ -1,0 +1,7 @@
+# Keep Bash entry points and installed hook templates runnable in Git Bash.
+*.sh text eol=lf
+*.bash text eol=lf
+*.template text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.lock text eol=lf

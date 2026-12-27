@@ -26,7 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: >-
+          ${{ fromJSON((github.event_name == 'pull_request' ||
+              (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
         shard: >-
           ${{ fromJSON((github.event_name == 'pull_request' ||
               (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -141,20 +144,36 @@ jobs:
           if [ "$SHARD" = full ]; then
             ./tests/run.sh
           else
-            ./tests/run.sh --shard "$SHARD" "$((TOTAL / 2))"
+            ./tests/run.sh --shard "$SHARD" "$TOTAL"
           fi
 
-  # Preserve main's required check names. Both checks require every
-  # shard on both platforms, even if a dependency fails or is skipped.
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify installed hooks in Bash
+        shell: bash
+        run: bash tests/platform.sh
+
+  # Both protected names require Linux, macOS and Git for Windows.
   test:
-    needs: suite
+    needs: [suite, platform]
     if: always()
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ubuntu-latest
     steps:
-      - name: Require successful Linux and macOS suites
+      - name: Require every suite and platform check
         env:
-          RESULT: ${{ needs.suite.result }}
-        run: test "$RESULT" = success
+          SUITE: ${{ needs.suite.result }}
+          PLATFORM: ${{ needs.platform.result }}
+        run: |
+          test "$SUITE" = success
+          test "$PLATFORM" = success
