@@ -143,6 +143,7 @@ CASE_FLOORS=(
   "70-rules-sheet.sh:52"
   "71-duplication.sh:64"
   "72-coverage-ratchet.sh:114"
+  "73-raw-control-char.sh:34"
 )
 
 # A case file that exists but is NOT in the list above contributes nothing and

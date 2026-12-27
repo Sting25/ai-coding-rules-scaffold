@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .githooks/lib/check-hygiene — repo-hygiene guards that aren't secret- or
 # pattern-specific. Reads NUL-separated file paths on stdin (produced by
-# `git ... -z`). Three checks:
+# `git ... -z`). Four checks:
 #
 #   1. Merge-conflict markers. A committed `<<<<<<<` / `|||||||` / `>>>>>>>`
 #      marker means an unresolved conflict shipped — it breaks the build and is
@@ -51,11 +51,18 @@
 #     conflict-marker and case-collision checks still scan the same paths.
 #     Each skipped file is announced once in the output.
 #
-# A `scaffold-allow` marker (after a comment leader) exempts a conflict-marker or
-# hidden-Unicode line, for the rare doc that shows one on purpose.
+#   4. Raw control characters. A NUL, or another C0 control byte or DEL (tab,
+#      newline, carriage return and form feed excepted), in a file that is not
+#      a binary asset by extension. A NUL is refused whole-file and takes no
+#      marker; a real binary with an unlisted extension goes in
+#      `[rules.raw-control-char]` `exclude`.
+#
+# A `scaffold-allow` marker (after a comment leader) exempts a conflict-marker,
+# hidden-Unicode or (non-NUL) raw-control-character line, for the rare file that
+# shows one on purpose.
 #
 # Per-project overrides (lib/scaffold-config, .scaffold.toml): the rule ids
-# `conflict-marker`, `case-collision`, and `hidden-unicode` can each be disabled
+# `conflict-marker`, `case-collision`, `hidden-unicode` and `raw-control-char` can each be disabled
 # or downgraded to a non-failing warning. Absent/unparseable config → all fully
 # enforced (safe).
 #
@@ -223,7 +230,9 @@ is_binary_asset_name() {
     *.mp3|*.mp4|*.m4a|*.wav|*.avi|*.mov|*.mkv|*.flac|*.ogg|*.opus|*.webm|\
     *.woff|*.woff2|*.ttf|*.otf|*.eot|\
     *.so|*.dylib|*.dll|*.exe|*.bin|*.o|*.a|*.lib|*.class|*.wasm|*.pyc|*.pyo|\
-    *.parquet|*.pack|*.idx|*.db|*.sqlite|*.sqlite3|*.mo|*.dat) return 0 ;;
+    *.parquet|*.pack|*.idx|*.db|*.sqlite|*.sqlite3|*.mo|*.dat|\
+    *.tar|*.whl|*.icns|*.xlsx|*.xls|*.docx|*.doc|*.pptx|*.ppt|*.odt|*.ods|*.odp|\
+    *.npy|*.npz|*.pkl|*.p12|*.pfx|*.jks|*.der|*.gpg) return 0 ;;
   esac
   return 1
 }
@@ -334,6 +343,40 @@ if [ "$HIDDEN_STATE" != disabled ]; then
       emit "$HIDDEN_STATE" "$file" "hidden Unicode control char (bidi / zero-width / tag / variation selector), strip it; this is the 'Rules File Backdoor' / Trojan Source surface" hidden-unicode
       # Never echo the raw invisible bytes back to a terminal/CI log — sanitize
       # non-printing bytes to '.' so the offending line(s) are reviewable.
+      printf '%s\n' "$m" | LC_ALL=C sed 's/[^[:print:][:space:]]/./g' | head -3 | sed 's/^/    /' >&2 || true
+    fi
+  done
+fi
+
+# --- 4. raw control characters ----------------------------------------------
+# One NUL makes git call the whole file binary, so a reviewer sees no diff.
+# A real binary asset is told apart by its extension alone: judging by content
+# would let a padded source file pass as binary. Form feed is left alone.
+CTL_STATE=$(cfg rule-state raw-control-char); [ -n "$CTL_STATE" ] || CTL_STATE=error
+if [ "$CTL_STATE" != disabled ]; then
+  CTL_RE=$'[\001-\010\013\016-\037\177]'
+  for file in "${FILES[@]}"; do
+    if is_binary_asset_name "$file"; then continue; fi
+    n=$(git show ":0:$file" 2>/dev/null | LC_ALL=C tr -dc '\000-\010\013\016-\037\177' | wc -c | tr -d ' ' || true)
+    [ "${n:-0}" -gt 0 ] || continue
+    if path_excluded raw-control-char "$file" ""; then
+      if [ "$CI_MODE" -eq 1 ]; then
+        echo "::notice file=$(ghesc prop "$file")::$(ghesc data "raw-control-char scan skipped (.scaffold.toml exclude)")"
+      else
+        echo "- $file: raw-control-char scan skipped (.scaffold.toml exclude)"
+      fi
+      continue
+    fi
+    z=$(git show ":0:$file" 2>/dev/null | LC_ALL=C tr -dc '\000' | wc -c | tr -d ' ' || true)
+    if [ "${z:-0}" -gt 0 ]; then
+      emit "$CTL_STATE" "$file" "$z raw NUL byte(s): git treats the file as binary, so a reviewer sees no diff. Write the escape (\\0, \\x00); a real binary goes in [rules.raw-control-char] exclude" raw-control-char
+      continue
+    fi
+    # A marker exempts its own line. No line cap: the bracket match is linear.
+    m=$(git show ":0:$file" 2>/dev/null | LC_ALL=C grep -anE -- "$CTL_RE" | LC_ALL=C cut -c1-200 \
+          | grep -aivE '(^[0-9]+:|[[:space:]])(#|//|/\*|<!--)[[:space:]]*scaffold-allow' || true)
+    if [ -n "$m" ]; then
+      emit "$CTL_STATE" "$file" "raw control character (ESC, BEL and the like). Write its escape (\\x1b, \\a) so the byte is visible in review" raw-control-char
       printf '%s\n' "$m" | LC_ALL=C sed 's/[^[:print:][:space:]]/./g' | head -3 | sed 's/^/    /' >&2 || true
     fi
   done

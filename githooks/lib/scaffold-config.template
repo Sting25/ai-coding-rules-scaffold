@@ -76,7 +76,7 @@
 # Rule ids:
 #   "<patternfile-stem>/<description>"  forbidden-pattern rules (quote in TOML)
 #   conflict-marker | case-collision    hygiene rules
-#   hidden-unicode                       hygiene rule; also takes `exclude`
+#   hidden-unicode | raw-control-char    hygiene rules; also take `exclude`
 #   size                                 the file-size cap (whole check)
 #   tsc                                  the pre-commit `tsc --noEmit` step; a
 #                                        WARNING locally unless `severity =
