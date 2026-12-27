@@ -204,13 +204,14 @@ severity = "warn"          # error (default) → warn: still reported, doesn't f
 [rules."backend/Use structlog (or the project's logger), not print()"]
 exclude = ["app/cli/*"]    # skip this rule (only) for these paths; single-line array
 
-[rules.case-collision]     # hygiene ids: conflict-marker, case-collision, hidden-unicode
+[rules.case-collision]     # hygiene ids: conflict-marker, case-collision, hidden-unicode, raw-control-char
 severity = "warn"
 ```
 
 - **Rule ids.** Forbidden-pattern rules are keyed `"<patternfile-stem>/<description>"`
   (the text after the TAB in `.forbidden-patterns/<lang>.txt`). Hygiene rules
-  use `conflict-marker` / `case-collision` / `hidden-unicode`; the size cap uses
+  use `conflict-marker` / `case-collision` / `hidden-unicode` /
+  `raw-control-char`; the size cap uses
   `size`; the large-file byte cap uses `large-files`. The pre-commit type-check
   step uses `tsc` and is the one rule that defaults to `warn`:
   `severity = "error"` blocks the commit, `disabled = true` skips the step.
@@ -227,6 +228,23 @@ severity = "warn"
   `tests/*`, `benches/*`, `examples/*`, `src/main.rs`, `src/bin/*`) so a fresh
   install does not block CLI code, and config excludes are added to those defaults. The array
   must sit on one line with no trailing comment, or it is ignored whole.
+- **Raw control characters.** `raw-control-char` refuses a raw NUL byte, any
+  other C0 control byte, or DEL in a staged file (in CI, any tracked file).
+  Tab, newline, carriage return and form feed are allowed. The reason is the
+  NUL: one of them makes git treat the whole file as binary, so a reviewer
+  sees "Binary files differ" and no diff, and the other scanners see less.
+  The fix is to write the escape (`\0`, `\x00`, `\x1b`). A file is taken as a
+  real binary by its extension alone (images, archives, fonts, office
+  documents, compiled objects and the like); content is not consulted, because
+  a source file padded with control bytes would then pass as binary. A binary
+  with an extension the list does not know, or a UTF-16 text file, is refused
+  until it is named in `exclude = [...]` under `[rules.raw-control-char]`; each
+  skipped file is named once in the output. A `scaffold-allow` comment exempts
+  a line that holds another control byte on purpose (a terminal fixture), but
+  never a NUL. Limits: a file with a binary extension is not read at all, so
+  source hidden under a name like `x.bin` passes this rule; C1 controls
+  (U+0080 to U+009F) are not matched; and an excluded path is skipped whole.
+  Measured on this repository: 0 of 192 tracked files hold such a byte.
 - **Hidden-Unicode allowances.** `hidden-unicode` ships two exemptions so
   ordinary international text is not blocked. A zero-width joiner (U+200D) is
   allowed when it sits between two emoji codepoints (family, profession,

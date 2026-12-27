@@ -8,6 +8,15 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Added
 
+- **The hygiene check refuses raw control characters in source (#245).**
+  A raw NUL makes git treat a file as binary, so a reviewer sees no diff.
+  `check-hygiene` now fails a staged file (in CI, any tracked file) that holds
+  a NUL, another control byte, or DEL, unless its extension marks it as a
+  binary asset. Tab, newline, carriage return and form feed pass. On by
+  default, like the other hygiene rules. Upgrading: a binary with an unusual
+  extension, or a UTF-16 text file, will fail until it is listed under
+  `[rules.raw-control-char]` `exclude` in `.scaffold.toml`; `severity = "warn"`
+  or `disabled = true` work as for any rule.
 - **An opt-in coverage ratchet by uncovered-line count (#289).**
   `install.sh --coverage-ratchet` installs
   `.githooks/lib/check-coverage-ratchet` and turns the coverage gate on. It

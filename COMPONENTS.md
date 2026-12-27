@@ -236,7 +236,8 @@ rm -f .githooks/lib/check-patterns .forbidden-patterns/backend.txt
 ### 1d. check-hygiene
 
 Blocks invisible and direction-changing Unicode (Trojan Source), leftover
-merge-conflict markers, and case-only filename collisions.
+merge-conflict markers, case-only filename collisions, and raw control bytes
+in source (a NUL makes git show no diff for the file).
 
 ```sh adopt=scanner-hygiene
 mkdir -p .githooks/lib

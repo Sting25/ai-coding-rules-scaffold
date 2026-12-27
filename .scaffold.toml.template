@@ -46,15 +46,15 @@
 # ── Per-rule overrides ────────────────────────────────────────────────────────
 # Key a forbidden-pattern rule by "<patternfile-stem>/<description>", where the
 # description is the text after the TAB in the .forbidden-patterns/<lang>.txt
-# rule. Hygiene rules use the bare ids `conflict-marker`, `case-collision`, and
-# `hidden-unicode`. The size cap as a whole uses the id `size`, and the
+# rule. Hygiene rules use the bare ids `conflict-marker`, `case-collision`,
+# `hidden-unicode` and `raw-control-char`. The size cap as a whole uses the id `size`, and the
 # large-file byte cap as a whole uses the id `large-files`.
 #
 # Each [rules."..."] table accepts:
 #   disabled = true            # turn the rule off entirely (still auditable)
 #   severity = "warn"          # error (default) -> warn: emit but don't fail
 #   exclude  = ["app/cli/*"]   # skip THIS rule for these paths (forbidden-pattern
-#                              # rules and `hidden-unicode`); single line, added to
+#                              # rules, `hidden-unicode`, `raw-control-char`); one line, added to
 #                              # the rule's shipped defaults. Globs are shell `case`
 #                              # patterns on the repo-relative path; `*` spans `/`
 #   linter-dedupe = false      # keep a `linter=` rule's regex even where its
@@ -101,6 +101,12 @@
 # case collisions still scan them); config entries add to those defaults:
 # [rules.hidden-unicode]
 # exclude = ["src/strings.json", "resources/lang/*"]
+#
+# `raw-control-char` refuses a raw NUL or other control byte in any file that
+# is not a binary asset by extension. A real binary with an extension the check
+# does not know, or a UTF-16 text file, goes here:
+# [rules.raw-control-char]
+# exclude = ["fixtures/*.blob", "*.reg"]
 #
 # Two gates added later use the same shape. `branch` refuses a commit on the
 # default branch (one deliberate commit: SCAFFOLD_ALLOW_DEFAULT_BRANCH=1 git
