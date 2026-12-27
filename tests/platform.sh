@@ -39,7 +39,15 @@ printf 'prefix\000AKIA''IOSFODNN7EXAMPLE\r\n' >"release notes.txt"
 git add "release notes.txt"
 printf 'clean working copy\n' >"release notes.txt"
 reject "AWS access key"
+if ! grep -Fxq 'clean working copy' "release notes.txt"; then
+  echo "The hook failed to restore the unstaged correction" >&2
+  cat "$tmp/output" >&2
+  git status --short
+  git stash list
+  exit 1
+fi
 git add "release notes.txt"
+git show ':release notes.txt' | grep -Fxq 'clean working copy'
 printf 'sample\n' >.env
 git add -f .env
 reject "environment file"
