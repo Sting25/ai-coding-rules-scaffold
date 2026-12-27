@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  suite:
     # Cancel only outdated PR runs. Preserve every release and main run.
     concurrency:
       group: scaffold-tests-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.os }}-${{ matrix.shard }}
@@ -26,12 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Run every assertion on Linux. Check BSD portability nightly,
-        # on demand and for release tags. Unknown events get both platforms.
-        os: >-
-          ${{ fromJSON((github.event_name == 'pull_request' ||
-              (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-              && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+        os: [ubuntu-latest, macos-latest]
         shard: >-
           ${{ fromJSON((github.event_name == 'pull_request' ||
               (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -146,5 +141,20 @@ jobs:
           if [ "$SHARD" = full ]; then
             ./tests/run.sh
           else
-            ./tests/run.sh --shard "$SHARD" "$TOTAL"
+            ./tests/run.sh --shard "$SHARD" "$((TOTAL / 2))"
           fi
+
+  # Preserve main's required check names. Both checks require every
+  # shard on both platforms, even if a dependency fails or is skipped.
+  test:
+    needs: suite
+    if: always()
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful Linux and macOS suites
+        env:
+          RESULT: ${{ needs.suite.result }}
+        run: test "$RESULT" = success
