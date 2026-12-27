@@ -8,22 +8,29 @@ on:
   pull_request:
   push:
     branches: [main]
-  # release.yml gates a version tag on this exact job. It used to carry its own
-  # bare `./tests/run.sh` with none of the tool installs below, which passed by
-  # luck until the runner started counting attempted assertions (#161): the
-  # v0.16.0 tag then failed on actionlint being absent while every PR was green.
-  # One definition of "the suite passes", called from both places.
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  # Release tags must pass both platforms before publishing.
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  suite:
+    # Cancel only outdated PR runs. Preserve every release and main run.
+    concurrency:
+      group: scaffold-tests-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.os }}-${{ matrix.shard }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        shard: >-
+          ${{ fromJSON((github.event_name == 'pull_request' ||
+              (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && '[0,1,2,3,4,5,6,7,8,9]' || '["full"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -125,4 +132,29 @@ jobs:
         run: npm ci --prefix tests/fixtures/ts-tools --no-audit --no-fund --ignore-scripts
       # Case 59 needs real Vitest and Stryker (installed above from the
       # committed lockfile) and skips, counted, without SCAFFOLD_TS_TOOLS.
-      - run: SCAFFOLD_TS_TOOLS="$PWD/tests/fixtures/ts-tools" ./tests/run.sh
+      - name: Run scaffold tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          TOTAL: ${{ strategy.job-total }}
+        run: |
+          export SCAFFOLD_TS_TOOLS="$PWD/tests/fixtures/ts-tools"
+          if [ "$SHARD" = full ]; then
+            ./tests/run.sh
+          else
+            ./tests/run.sh --shard "$SHARD" "$((TOTAL / 2))"
+          fi
+
+  # Preserve main's required check names. Both checks require every
+  # shard on both platforms, even if a dependency fails or is skipped.
+  test:
+    needs: suite
+    if: always()
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful Linux and macOS suites
+        env:
+          RESULT: ${{ needs.suite.result }}
+        run: test "$RESULT" = success

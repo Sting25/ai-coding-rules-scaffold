@@ -203,6 +203,29 @@ SKIP=0
 # cases cd into their own temp dirs and cd back to "$WORK").
 cd "$WORK"
 
+# CI splits the ordered list at fixture boundaries. Local, nightly and
+# release runs use the entire list. Never inherit selection in child runs.
+if [ "$#" -gt 0 ]; then
+  starts=(00 04 07 18 30 37 54 67 68 70)
+  if [ "$1" != --shard ] || [ "$#" -ne 3 ] || [ "$3" != "${#starts[@]}" ] ||
+     ! [[ "$2" =~ ^[0-9]$ ]] || [ "$2" -ge "$3" ]; then
+    echo "Expected --shard INDEX COUNT matching the CI matrix" >&2
+    exit 2
+  fi
+  lower=${starts[$2]}
+  upper=${starts[$2+1]:-1000000}
+  selected=()
+  for entry in "${CASE_FLOORS[@]}"; do
+    number=${entry%%-*}
+    if (( 10#$number >= 10#$lower && 10#$number < 10#$upper )); then
+      selected+=("$entry")
+    fi
+  done
+  if [ "${#selected[@]}" -eq 0 ]; then echo "Empty test shard" >&2; exit 1; fi
+  CASE_FLOORS=("${selected[@]}")
+  shift 3
+fi
+
 # Source each test-area file in order, recording what each one contributed.
 SHORT_CASES=""
 FLOOR_TOTAL=0
