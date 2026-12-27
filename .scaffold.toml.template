@@ -104,7 +104,7 @@
 #
 # `raw-control-char` refuses a raw NUL or other control byte in any file that
 # is not a binary asset by extension. A real binary with an extension the check
-# does not know, or a UTF-16 text file, goes here:
+# does not know, or UTF-16 text with no byte-order mark, goes here:
 # [rules.raw-control-char]
 # exclude = ["fixtures/*.blob", "*.reg"]
 #

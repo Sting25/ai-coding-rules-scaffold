@@ -229,22 +229,35 @@ severity = "warn"
   install does not block CLI code, and config excludes are added to those defaults. The array
   must sit on one line with no trailing comment, or it is ignored whole.
 - **Raw control characters.** `raw-control-char` refuses a raw NUL byte, any
-  other C0 control byte, or DEL in a staged file (in CI, any tracked file).
-  Tab, newline, carriage return and form feed are allowed. The reason is the
-  NUL: one of them makes git treat the whole file as binary, so a reviewer
-  sees "Binary files differ" and no diff, and the other scanners see less.
-  The fix is to write the escape (`\0`, `\x00`, `\x1b`). A file is taken as a
-  real binary by its extension alone (images, archives, fonts, office
-  documents, compiled objects and the like); content is not consulted, because
-  a source file padded with control bytes would then pass as binary. A binary
-  with an extension the list does not know, or a UTF-16 text file, is refused
-  until it is named in `exclude = [...]` under `[rules.raw-control-char]`; each
-  skipped file is named once in the output. A `scaffold-allow` comment exempts
-  a line that holds another control byte on purpose (a terminal fixture), but
-  never a NUL. Limits: a file with a binary extension is not read at all, so
-  source hidden under a name like `x.bin` passes this rule; C1 controls
-  (U+0080 to U+009F) are not matched; and an excluded path is skipped whole.
-  Measured on this repository: 0 of 192 tracked files hold such a byte.
+  other C0 control byte, or DEL in a staged file (in CI, a file the pull
+  request or push changes). Tab, newline, carriage return and form feed are
+  allowed. The reason is the NUL: one in the first 8000 bytes of a file makes
+  git treat the file as binary, so a reviewer sees "Binary files differ" and
+  no diff. The check reads the whole file, since a later edit can bring a late
+  NUL forward. The fix is to write the escape (`\0`, `\x00`, `\x1b`). The
+  message names the file, the byte, its line, and the settings line that
+  allows the path. A file is taken as a real binary by its extension alone
+  (images, archives, fonts, office documents, compiled objects and the like);
+  content is not consulted, because a source file padded with control bytes
+  would then pass as binary. A file that opens with a UTF-16 or UTF-32
+  byte-order mark is decoded with `iconv` and its text is judged, so the NULs
+  of the encoding pass and a real control character inside it does not; the
+  file is named in the output, because git still shows no diff for it. A
+  binary with an extension the list does not know, or UTF-16 text with no
+  byte-order mark, is refused until it is named in `exclude = [...]` under
+  `[rules.raw-control-char]`; an excluded file that holds such a byte is named
+  in the output. A `scaffold-allow` comment exempts a line that holds another
+  control byte on purpose (a terminal fixture), but never a NUL. A staged file
+  that git cannot read fails instead of passing as clean. Limits: a file with
+  a binary extension is not read at all, so source hidden under a name like
+  `x.bin` passes this rule; a script written wholly in UTF-16 passes, and git
+  shows no diff for it; a `.gitattributes` line such as `*.py -diff` hides a
+  diff with no NUL at all and is not looked for; C1 controls (U+0080 to
+  U+009F) are not matched; in a file with CR-only line endings one marker
+  exempts the whole file; and an excluded path is skipped whole. Measured on
+  this repository: none of its 172 merged pull requests would have been
+  flagged (1,378 changed file versions read), and no tracked file holds such
+  a byte. A scan costs about 25 ms more per file.
 - **Hidden-Unicode allowances.** `hidden-unicode` ships two exemptions so
   ordinary international text is not blocked. A zero-width joiner (U+200D) is
   allowed when it sits between two emoji codepoints (family, profession,
