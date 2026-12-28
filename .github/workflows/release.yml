@@ -3,7 +3,7 @@ name: release
 # Publish only to GitHub after the full test suite passes.
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    branches: ["release/github-only-v0.21.0"]
 
 permissions:
   contents: read
@@ -23,33 +23,42 @@ jobs:
 
   github-release:
     needs: test
+    if: github.repository == 'Sting25/ai-coding-rules-scaffold' && github.ref == 'refs/heads/release/github-only-v0.21.0'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create the GitHub Release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: cf4a7f99781cf4d1dd047097dc15f71560775fac
           persist-credentials: false
       - name: Verify the tag matches the private project version
         run: |
           version="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
-          test "$GITHUB_REF_NAME" = "v$version"
+          test "v0.21.0" = "v$version"
       - name: Build release notes from the CHANGELOG section
         # Slice the `## [vX.Y.Z]` section up to the next `## [` heading. Matched by
         # literal prefix (not regex) so the tag can't inject a pattern, and fails
         # closed on an empty slice (a missing/mis-titled section) rather than
         # shipping a blank release — the B11 lesson, enforced in CI.
         run: |
-          awk -v h="## [${GITHUB_REF_NAME}]" '
+          awk -v h="## [v0.21.0]" '
             index($0, h) == 1 { f = 1; print; next }
             /^## \[/ { if (f) exit }
             f { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
-            echo "::error::no CHANGELOG section found for $GITHUB_REF_NAME"
+            echo "::error::no CHANGELOG section found for v0.21.0"
             exit 1
           fi
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          set -euo pipefail
+          target=cf4a7f99781cf4d1dd047097dc15f71560775fac
+          test "$(git rev-parse HEAD)" = "$target"
+          test "$(gh api repos/{owner}/{repo}/branches/main --jq .commit.sha)" = "$target"
+          object=$(gh api --method POST repos/{owner}/{repo}/git/tags -f tag=v0.21.0 -f message="v0.21.0 - GitHub distribution and cross-platform hook tests" -f object="$target" -f type=commit --jq .sha)
+          gh api --method POST repos/{owner}/{repo}/git/refs -f ref=refs/tags/v0.21.0 -f sha="$object"
+          gh release create v0.21.0 --verify-tag --title v0.21.0 --notes-file "$RUNNER_TEMP/notes.md"
