@@ -55,7 +55,7 @@ What the scaffold doesn't try to solve: parallel-session collisions, context-win
 
 Already using the scaffold? [Upgrade an existing project](#upgrade-an-existing-project) to keep your local rules.
 
-> **AI agents, and anyone adopting this on an existing codebase:** you do not need the installer. [COMPONENTS.md](COMPONENTS.md) lists every component with what it blocks, its blast radius (staged files only, or project-wide), the exact copy commands, a verify command that proves the guard is armed, and how to remove it. Start with `npx ai-coding-rules-scaffold assess`, which measures what each component would flag in this repo and writes nothing. Then pick what you want, run the adopt block, run the verify block, then `scaffold-doctor.sh`. The project-wide entries (tsconfig, ruff, eslint) carry a measurement command to run first with nothing copied; that is how you avoid thousands of findings on day one. The installer below performs the same copies for you in one go. If it errors or is blocked, stop and show your user the error instead of working around it.
+> **AI agents, and anyone adopting this on an existing codebase:** you do not need the installer. [COMPONENTS.md](COMPONENTS.md) lists every component with what it blocks, its blast radius (staged files only, or project-wide), the exact copy commands, a verify command that proves the guard is armed, and how to remove it. Start with `bash "$SCAFFOLD/scaffold-assess.sh"` after setting `SCAFFOLD` below, which measures what each component would flag in this repo and writes nothing. Then pick what you want, run the adopt block, run the verify block, then `scaffold-doctor.sh`. The project-wide entries (tsconfig, ruff, eslint) carry a measurement command to run first with nothing copied; that is how you avoid thousands of findings on day one. The installer below performs the same copies for you in one go. If it errors or is blocked, stop and show your user the error instead of working around it.
 
 **Recommended: clone it, then take what you want.** No package manager, no
 installer. Clone a pinned tag, read [COMPONENTS.md](COMPONENTS.md), and copy
@@ -71,23 +71,9 @@ bash "$SCAFFOLD/scaffold-assess.sh"        # from your project root: what would 
 The rest of this section is the installer, which does the same copies in one
 go. It is a convenience and the paths below are alternatives to each other.
 
-**`npx`, no clone.** From your project root:
+The scaffold is distributed through GitHub and Homebrew. Use the checkout above for the installer and diagnostics. Older npm packages do not receive updates.
 
-```sh
-npx ai-coding-rules-scaffold                  # auto-detects Python / JS
-npx ai-coding-rules-scaffold --both           # or pick the stack explicitly
-npx ai-coding-rules-scaffold --both --claude  # + Claude Code agent guardrails
-```
-
-This fetches the published package and runs the same installer documented below —
-every flag in the list further down works after `npx ai-coding-rules-scaffold …`.
-To upgrade, run `npx ai-coding-rules-scaffold@latest` (the `@latest` tag forces
-npm to re-resolve the current release, bypassing any cached version — bare-spec
-`npx` on npm 7–8 can silently reuse a stale cached copy and skip the upgrade).
-Needs Node ≥ 14 and `bash` (preinstalled on macOS/Linux; use Git Bash or WSL on
-Windows). The package has zero dependencies — it's just the installer + templates.
-
-**Or Homebrew** (macOS/Linux, no Node):
+**Homebrew** (macOS/Linux, no Node):
 
 ```sh
 brew install sting25/tap/ai-coding-rules-scaffold
@@ -221,19 +207,17 @@ Either way, the `lib/check-*` scripts in `.githooks/lib/` are also runnable dire
 
 ## Upgrade an existing project
 
-Start with a clean working tree. Check `git status --short` and stop if it lists changes. If you edited the hook itself, move your custom checks into `.githooks/local.d/` first. The installer refreshes the hook on each upgrade.
+Set `$SCAFFOLD` to your updated scaffold checkout as shown in [Install](#install). Start with a clean working tree. Check `git status --short` and stop if it lists changes. If you edited the hook itself, move your custom checks into `.githooks/local.d/` first. The installer refreshes the hook on each upgrade.
 
 Run these commands from the project root in Bash or Git Bash. Use the same stack and optional flags you used originally. For example, append `--both --claude` to the installer command if you previously selected both stacks and Claude integration.
 
 ```bash
 git switch -c chore/scaffold-0-21
-npx ai-coding-rules-scaffold@0.21.0
-npx ai-coding-rules-scaffold@0.21.0 doctor
+bash "$SCAFFOLD/install.sh"
+bash "$SCAFFOLD/scaffold-doctor.sh"
 git status --short
 git diff
 ```
-
-For a source install, run `bash "$SCAFFOLD/install.sh"` and `bash "$SCAFFOLD/scaffold-doctor.sh"` instead of the two npm commands. Set `SCAFFOLD` to the path of your v0.21.0 checkout.
 
 | What you customized                                           | What a normal upgrade does                                                                     |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -353,7 +337,7 @@ missing-tool = "error"
 
 The preflight exits non-zero unless every tool is `ok`. The mode is off unless you set it. A rule you disabled in `.scaffold.toml`, and a tool your project never asked for, do not block.
 
-Want to confirm the guardrails are actually wired up, not just present? `scaffold-doctor.sh` is not installed into your project, so run `npx ai-coding-rules-scaffold doctor` from inside your project (works no matter how you installed); or, if you have a git clone of this scaffold repo, run `<path to that clone>/scaffold-doctor.sh` with your project as the working directory. See [Check whether it's armed](./TECHNICAL.md#check-whether-its-armed) in TECHNICAL.md for what it checks.
+Want to confirm the guardrails are actually wired up, not just present? `scaffold-doctor.sh` is not installed into your project, so run `bash "$SCAFFOLD/scaffold-doctor.sh"` from your project root. See [Check whether it's armed](./TECHNICAL.md#check-whether-its-armed) in TECHNICAL.md for what it checks.
 
 ## Platform notes
 

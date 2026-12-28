@@ -12,7 +12,7 @@ The version lives in these places — all must agree on `vX.Y.Z`:
 | git tag    | —                                                          | annotated tag `vX.Y.Z`                     |
 | changelog  | `CHANGELOG.md`                                             | promote `[Unreleased]` → `[vX.Y.Z] - DATE` |
 | README pin | `README.md`                                                | the `git clone --branch vX.Y.Z` line       |
-| npm        | `package.json`                                             | `"version": "X.Y.Z"`                       |
+| metadata   | `package.json`                                             | `"version": "X.Y.Z"`                       |
 | Homebrew   | `packaging/homebrew/ai-coding-rules-scaffold.rb` + the tap | `url` (tag) + `sha256`                     |
 
 ## 1. Prepare (PR to `main`)
@@ -43,55 +43,17 @@ on an unreleased number, and installs tracking the branch pick it up.
    - Open the PR, wait for CI green on **both** runners, merge (`--merge`, never
      `--auto`). `--merge` is safe because main requires the six CI contexts, strict and admin-enforced (issue #172); the merge button, not the operator's read of the check list, is the gate.
 
-## 2. Push the tag — CI publishes (npm + GitHub release)
+## 2. Push the tag for the GitHub release
 
-Once the prep PR is merged, tag `main` and push. The **`release.yml`** workflow
-does the rest: runs the test suite, publishes to npm via **trusted publishing
-(OIDC — no `NPM_TOKEN`, no 2FA prompt)** with provenance, and creates the GitHub
-Release from the CHANGELOG section for the tag.
+Use the reviewed merge commit that contains the GitHub-only release workflow. Never tag an older commit that still publishes to npm.
 
 ```sh
-git checkout main && git pull --ff-only
-git tag -a vX.Y.Z -m "vX.Y.Z — <one-line summary>"
-git push origin vX.Y.Z          # triggers release.yml
-gh run watch                    # or watch the Actions tab
+git fetch origin main
+git tag -a vX.Y.Z -m "vX.Y.Z" <reviewed-merge-sha>
+git push origin refs/tags/vX.Y.Z
 ```
 
-On success: `npm view ai-coding-rules-scaffold version` shows `X.Y.Z` (with a
-provenance badge) and `gh release list` shows `vX.Y.Z` marked **Latest**. The
-workflow fails **closed** if the tag doesn't match `package.json` (a tag pushed
-without the prep bump aborts before touching the registry) or if the CHANGELOG
-section is missing/empty (no blank release ships).
-
-### One-time setup (per package — already done for this one)
-
-OIDC publishing depends on a **Trusted Publisher** registered on npmjs.com. Do
-this ONCE per package (all fields case-sensitive, exact):
-
-npmjs.com → the package → **Settings → Trusted Publisher → GitHub Actions**:
-
-- **Organization or user:** `Sting25`
-- **Repository:** `ai-coding-rules-scaffold`
-- **Workflow filename:** `release.yml`
-- **Allowed actions:** `npm publish`
-
-No token is stored anywhere. GitHub mints a short-lived OIDC token scoped to this
-repo + workflow file; npm verifies it against the config above. (Requires npm
-≥ 11.5.1 / Node ≥ 22.14 — the workflow pins Node 24, which bundles a new-enough npm.)
-
-### Manual fallback (only if Actions is unavailable)
-
-```sh
-git tag -a vX.Y.Z -m "vX.Y.Z — <summary>" && git push origin vX.Y.Z
-# Release notes = the CHANGELOG section for this version. The end-of-section guard
-# is ANCHORED (`^## \[vX\.Y\.Z\]`) so an adjacent heading that merely CONTAINS the
-# version as a substring (e.g. a `vX.Y.Z-hotfix`) can't leak its body into the notes.
-awk '/^## \[vX\.Y\.Z\]/{f=1} /^## \[/{if(f && !/^## \[vX\.Y\.Z\]/)exit} f' CHANGELOG.md > /tmp/notes.md
-[ -s /tmp/notes.md ] || { echo "ERROR: empty release notes — did you substitute vX.Y.Z?" >&2; exit 1; }
-gh release create vX.Y.Z --title "vX.Y.Z — <summary>" --notes-file /tmp/notes.md
-npm publish   # ⚠ manual publish needs a 2FA OTP or a bypass-enabled granular token
-              #   (npm mandate). Trusted publishing above avoids both — prefer it.
-```
+Monitor release.yml in Actions. It requires the full suite, matching project version and changelog section. Confirm the tag and notes with `gh release view vX.Y.Z`. The private package.json records the project version. There is no npm release step.
 
 ## 3. Update the Homebrew tap — automated
 
@@ -132,24 +94,3 @@ brew uninstall ai-coding-rules-scaffold                      # clean up
 > `brew style`/`audit` only apply the formula cops inside a tap. To lint locally:
 > `brew tap-new you/localtest --no-git`, copy the `.rb` into its `Formula/`, then
 > `brew style you/localtest/ai-coding-rules-scaffold`. Untap when done.
-
-## 4. Smoke-test both registries
-
-```sh
-# npm
-npx -y ai-coding-rules-scaffold@X.Y.Z --help
-# Homebrew
-brew install sting25/tap/ai-coding-rules-scaffold && ai-coding-rules-scaffold --help
-```
-
-## Fully automated — no secrets anywhere
-
-The whole pipeline is now hands-off and **tokenless**:
-
-- **npm publish + GitHub Release** — `release.yml` on tag push, via OIDC trusted
-  publishing (no `NPM_TOKEN`).
-- **Homebrew tap** — the tap's own `bump-formula` workflow, via its own
-  `GITHUB_TOKEN` (no cross-repo PAT).
-
-So a release is: merge the prep PR → push the tag → (optionally click the tap's
-"Run workflow" for an instant Homebrew bump). No secret is stored in any repo.

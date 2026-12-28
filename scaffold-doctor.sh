@@ -56,7 +56,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Captured BEFORE any cd: this is where scaffold-doctor.sh itself lives (the
-# npm package root, the Homebrew libexec dir, or a git clone), which is also
+# Homebrew libexec dir or a git clone), which is also
 # where install-wiring.sh, scaffold-doctor-gates.sh and scaffold-doctor-drift.sh
 # ship alongside it in all three distribution paths: the first lets the "paired
 # artifacts" section reuse install.sh's own detection logic, the others carry
@@ -475,7 +475,7 @@ else
   case $RL_DIR in /*) ;; *) RL_DIR=$PWD/$RL_DIR ;; esac
   RL_N=0
   [ ! -f "$RL_DIR/scaffold-blocks.log" ] || RL_N=$(wc -l <"$RL_DIR/scaffold-blocks.log" | tr -d ' ')
-  note "refusals are recorded in $RL_DIR/scaffold-blocks.log ($RL_N line(s)); summarise with \`npx ai-coding-rules-scaffold blocks\` (or scaffold-blocks.sh from your scaffold checkout)"
+  note "refusals are recorded in $RL_DIR/scaffold-blocks.log ($RL_N line(s)); summarise with scaffold-blocks.sh from your scaffold checkout"
 fi
 
 if declare -F doctor_tools >/dev/null; then doctor_tools; fi  # gate tools (#285); before parity, which stays last

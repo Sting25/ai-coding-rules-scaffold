@@ -9,7 +9,6 @@
 # refusal repeated back to back, which is what a retry loop looks like.
 #
 # Usage:  bash scaffold-blocks.sh [--quiet]
-#         (or `npx ai-coding-rules-scaffold blocks`)
 # Run from anywhere inside the git working tree. Nothing is written or changed.
 #   --quiet  print nothing at all when no refusal has been recorded
 # Exit:   0 summary printed (or nothing recorded), 1 not inside a git repository,

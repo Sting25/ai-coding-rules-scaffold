@@ -105,18 +105,13 @@ else
 fi
 rm -rf "$_sa_plain"
 
-# The npm entry point routes `assess` to the script, like `doctor`.
-if command -v node >/dev/null 2>&1; then
-  if ( cd "$_sa_repo" && node "$SCAFFOLD_DIR/bin/cli.js" assess ) >"$HOOK_OUT" 2>&1 && grep -q '✗ check-filenames: 1 finding' "$HOOK_OUT"; then
-    echo "  ✓ 'npx ai-coding-rules-scaffold assess' routes to scaffold-assess.sh"
-    PASS=$((PASS + 1))
-  else
-    echo "  ✗ bin/cli.js assess did not produce the assessment"; sed 's/^/      /' "$HOOK_OUT" | head -5
-    FAIL=$((FAIL + 1))
-  fi
+# Verify the documented source command without the retired Node launcher.
+if ( cd "$_sa_repo" && bash "$SCAFFOLD_DIR/scaffold-assess.sh" ) >"$HOOK_OUT" 2>&1 && grep -q '✗ check-filenames: 1 finding' "$HOOK_OUT"; then
+  echo "  ✓ source checkout assessment reports filename violations"
+  PASS=$((PASS + 1))
 else
-  echo "  - SKIP: node not installed, the cli.js assess route was not exercised"
-  SKIP=$((SKIP + 1))
+  echo "  ✗ source checkout assessment missed the filename violation"
+  FAIL=$((FAIL + 1))
 fi
 
 # SCAFFOLD_PATTERNS_DIR: the override the script relies on. A pattern dir

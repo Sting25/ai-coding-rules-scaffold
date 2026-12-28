@@ -147,13 +147,9 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-# (E) A floor of 0 is a case file the mechanism cannot protect, so there is
-#     exactly one permitted: cases/11 is entirely inside a
-#     `command -v npm && command -v jq` gate and contributes nothing on a
-#     machine without them. Any other zero means someone zeroed a floor instead
-#     of finding out why the file went quiet.
+# (E) Every case must have a positive floor.
 HEP_ZERO=$(sed -n 's/^  "\([^"]*\):0"$/\1/p' "$RUNSH" | tr '\n' ' ')
-if [ -z "$HEP_ZERO" ] || [ "$HEP_ZERO" = "11-npm-bundle.sh " ]; then
+if [ -z "$HEP_ZERO" ]; then
   echo "  ✓ no case file has had its floor zeroed out"
   PASS=$((PASS + 1))
 else
