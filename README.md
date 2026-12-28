@@ -53,6 +53,8 @@ What the scaffold doesn't try to solve: parallel-session collisions, context-win
 
 ## Install
 
+Already using the scaffold? [Upgrade an existing project](#upgrade-an-existing-project) to keep your local rules.
+
 > **AI agents, and anyone adopting this on an existing codebase:** you do not need the installer. [COMPONENTS.md](COMPONENTS.md) lists every component with what it blocks, its blast radius (staged files only, or project-wide), the exact copy commands, a verify command that proves the guard is armed, and how to remove it. Start with `npx ai-coding-rules-scaffold assess`, which measures what each component would flag in this repo and writes nothing. Then pick what you want, run the adopt block, run the verify block, then `scaffold-doctor.sh`. The project-wide entries (tsconfig, ruff, eslint) carry a measurement command to run first with nothing copied; that is how you avoid thousands of findings on day one. The installer below performs the same copies for you in one go. If it errors or is blocked, stop and show your user the error instead of working around it.
 
 **Recommended: clone it, then take what you want.** No package manager, no
@@ -61,7 +63,7 @@ the components you want with the commands in each entry; every entry has a
 verify step, and `scaffold-assess.sh` measures what each would flag first.
 
 ```sh
-git clone --branch v0.20.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
+git clone --branch v0.21.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
 export SCAFFOLD=~/src/ai-coding-rules-scaffold
 bash "$SCAFFOLD/scaffold-assess.sh"        # from your project root: what would each component flag?
 ```
@@ -98,7 +100,7 @@ somewhere stable:
 
 ```sh
 # Recommended: pin to a tagged release for reproducibility
-git clone --branch v0.20.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
+git clone --branch v0.21.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
 # Or track main if you want the latest changes
 git clone https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
 ```
@@ -159,24 +161,6 @@ the run refuse to write and exit non-zero, so a failed install still leaves
 this `.gitignore` change behind. See [What lands in your project](./TECHNICAL.md#what-lands-in-your-project)
 in TECHNICAL.md.
 
-**Re-running is the upgrade path.** Running `install.sh` again refreshes
-scaffold-owned code: the pre-commit hook, the `.githooks/lib/*` scanners, and
-the `commit-msg` hook, whenever it differs from the shipped version, with no
-`--force` needed, so pulling a new tag and re-running delivers security
-fixes. Your own configs (`ruff.toml`, `eslint.config.js`, `.scaffold.toml`,
-the rules docs, …) are left untouched, even by `--force` (a changed one gets a
-`kept (user-owned)` line; `--force-all` replaces them, backed up), and `.forbidden-patterns/*.txt` files
-and the CI workflows (`lint.yml`, `tests.yml`, `coverage.yml`, `gitleaks.yml`,
-`dependency-review.yml`, `zizmor.yml`, `lint-tree.yml`, `socket-security.yml`, `test-guard.yml`, `duplication.yml`)
-that you've edited are kept with a drift notice rather than overwritten (use
-`--force` to take the shipped version, backed up to `.scaffold-bak`). Any
-scaffold-owned file the installer does overwrite is backed up first, and if
-that file contains a `# Repo adaptation: <why>` comment line, the installer
-prints a loud warning naming it instead of only the routine `backed up:`
-line, so a customization to a file that would otherwise be silently
-refreshed gets noticed. See [Update & uninstall](./TECHNICAL.md#update--uninstall)
-in TECHNICAL.md for the full contract.
-
 Language pattern files are auto-installed when their manifest is detected
 (`go.mod`, `Cargo.toml`, `composer.json`, `pom.xml`/`build.gradle`, `Gemfile`,
 …); `--all-langs` installs them all. See [Opt-in layers](./TECHNICAL.md#opt-in-layers)
@@ -234,6 +218,33 @@ If your project already uses Husky or lefthook, `install.sh` detects the existin
    ```
 
 Either way, the `lib/check-*` scripts in `.githooks/lib/` are also runnable directly. They read a **NUL-separated** file list on stdin (`git ls-files -z | .githooks/lib/check-secrets`), not newline-separated; a plain `git ls-files |` pipe (no `-z`) silently scans nothing. So you can wire them into any orchestrator.
+
+## Upgrade an existing project
+
+Start with a clean working tree. Check `git status --short` and stop if it lists changes. If you edited the hook itself, move your custom checks into `.githooks/local.d/` first. The installer refreshes the hook on each upgrade.
+
+Run these commands from the project root in Bash or Git Bash. Use the same stack and optional flags you used originally. For example, append `--both --claude` to the installer command if you previously selected both stacks and Claude integration.
+
+```bash
+git switch -c chore/scaffold-0-21
+npx ai-coding-rules-scaffold@0.21.0
+npx ai-coding-rules-scaffold@0.21.0 doctor
+git status --short
+git diff
+```
+
+For a source install, run `bash "$SCAFFOLD/install.sh"` and `bash "$SCAFFOLD/scaffold-doctor.sh"` instead of the two npm commands. Set `SCAFFOLD` to the path of your v0.21.0 checkout.
+
+| What you customized                                           | What a normal upgrade does                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| AGENTS.md and CLAUDE.md                                       | Keeps AGENTS.md and merges the Claude imports without replacing your instructions.             |
+| Coding rules, operational rules, rules sheet and tool configs | Keeps existing files. New templates do not automatically shorten your local rules.             |
+| Workflows and forbidden patterns                              | Refreshes unchanged managed files. Keeps local edits and reports drift.                        |
+| Hooks and scanner scripts                                     | Refreshes changed code after saving a `.scaffold-bak` copy. Leaves `.githooks/local.d/` alone. |
+
+**To adopt the shorter instructions**, compare your AGENTS.md with [AGENTS.md.template](AGENTS.md.template) and your coding rules with [coding-rules.md](coding-rules.md). Merge only the generic changes. Preserve local commands, architecture decisions, exceptions and stricter safeguards. Review the rules sheet for consistency.
+
+Avoid `--force` and `--force-all` during a routine update. Review drift notices, new files and the diff before committing. Resolve doctor gaps and run your project tests. Commit `.githooks/.scaffold-manifest` with the reviewed changes so the next upgrade can recognize local edits. Keep backup files out of Git. See [update and uninstall details](TECHNICAL.md#update--uninstall).
 
 ## AI agent integration
 
