@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: cf4a7f99781cf4d1dd047097dc15f71560775fac
+          ref: 8e4b1988c904a63c99a305bb6ace48906e995e02
           persist-credentials: false
       - name: Verify the tag matches the private project version
         run: |
@@ -56,7 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          target=cf4a7f99781cf4d1dd047097dc15f71560775fac
+          target=8e4b1988c904a63c99a305bb6ace48906e995e02
           test "$(git rev-parse HEAD)" = "$target"
           test "$(gh api repos/{owner}/{repo}/branches/main --jq .commit.sha)" = "$target"
           object=$(gh api --method POST repos/{owner}/{repo}/git/tags -f tag=v0.21.0 -f message="v0.21.0 - GitHub distribution and cross-platform hook tests" -f object="$target" -f type=commit --jq .sha)
