@@ -235,12 +235,12 @@ git diff
 
 For a source install, run `bash "$SCAFFOLD/install.sh"` and `bash "$SCAFFOLD/scaffold-doctor.sh"` instead of the two npm commands. Set `SCAFFOLD` to the path of your v0.21.0 checkout.
 
-| What you customized | What a normal upgrade does |
-| --- | --- |
-| AGENTS.md and CLAUDE.md | Keeps AGENTS.md and merges the Claude imports without replacing your instructions. |
-| Coding rules, operational rules, rules sheet and tool configs | Keeps existing files. New templates do not automatically shorten your local rules. |
-| Workflows and forbidden patterns | Refreshes unchanged managed files. Keeps local edits and reports drift. |
-| Hooks and scanner scripts | Refreshes changed code after saving a `.scaffold-bak` copy. Leaves `.githooks/local.d/` alone. |
+| What you customized                                           | What a normal upgrade does                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| AGENTS.md and CLAUDE.md                                       | Keeps AGENTS.md and merges the Claude imports without replacing your instructions.             |
+| Coding rules, operational rules, rules sheet and tool configs | Keeps existing files. New templates do not automatically shorten your local rules.             |
+| Workflows and forbidden patterns                              | Refreshes unchanged managed files. Keeps local edits and reports drift.                        |
+| Hooks and scanner scripts                                     | Refreshes changed code after saving a `.scaffold-bak` copy. Leaves `.githooks/local.d/` alone. |
 
 **To adopt the shorter instructions**, compare your AGENTS.md with [AGENTS.md.template](AGENTS.md.template) and your coding rules with [coding-rules.md](coding-rules.md). Merge only the generic changes. Preserve local commands, architecture decisions, exceptions and stricter safeguards. Review the rules sheet for consistency.
 
