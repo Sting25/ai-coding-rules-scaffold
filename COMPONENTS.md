@@ -17,18 +17,12 @@ Every entry has the same shape:
 - **Verify:** one command that proves the guard is armed, not just present.
 - **Remove:** how to take it back out.
 
-Commands assume `$SCAFFOLD` points at a copy of this repository. Pick one:
+Commands assume `$SCAFFOLD` points at a copy of this repository.
 
 ```sh
 # a pinned clone (no Node needed)
-git clone --branch v0.20.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
+git clone --branch v0.21.0 https://github.com/Sting25/ai-coding-rules-scaffold ~/src/ai-coding-rules-scaffold
 export SCAFFOLD=~/src/ai-coding-rules-scaffold
-```
-
-```sh
-# or the published npm tarball, unpacked, no clone
-cd "$(mktemp -d)" && npm pack ai-coding-rules-scaffold@0.20.0 --silent && tar xzf ai-coding-rules-scaffold-*.tgz
-export SCAFFOLD="$PWD/package"
 ```
 
 The catalog is tested: `tests/cases/38-components-catalog.sh` extracts the
@@ -43,8 +37,7 @@ hand-edited and preserves them. To upgrade a hand-copied component, re-run its
 adopt block against a newer `$SCAFFOLD`.
 
 **Before adopting anything on an existing codebase**, measure what it would
-flag. `bash "$SCAFFOLD/scaffold-assess.sh"` (or `npx ai-coding-rules-scaffold
-assess`, no clone) runs every scanner read-only against your tracked files and
+flag. `bash "$SCAFFOLD/scaffold-assess.sh"` runs every scanner read-only against your tracked files and
 reports findings per component, says "not applicable" for a language you have
 no files in, measures the project-wide configs with the tool itself when it is
 installed, and writes nothing. Its output names the entry numbers below.
@@ -1054,7 +1047,7 @@ carries, so an install adopted before a later release does not fall behind
 without saying so.
 
 ```sh
-bash "$SCAFFOLD/scaffold-doctor.sh"      # or: npx ai-coding-rules-scaffold doctor
+bash "$SCAFFOLD/scaffold-doctor.sh"
 ```
 
 Two things the doctor cannot see: whether CI ran (push and look), and whether

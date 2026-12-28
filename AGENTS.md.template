@@ -8,7 +8,7 @@ Use [coding-rules.md](./coding-rules.md) and the project's lint configuration. S
 
 ## Session start
 
-Check the branch and existing edits. On a new machine run `.githooks/lib/tool-preflight`. Before the first commit each session run `npx ai-coding-rules-scaffold doctor` or the local scaffold-doctor.sh. Explain every gap and note in plain language. A fresh clone may have no active hooks.
+Check the branch and existing edits. On a new machine run `.githooks/lib/tool-preflight`. Before the first commit each session run `scaffold-doctor.sh` from the scaffold checkout with the project as the working directory. Explain every gap and note in plain language. A fresh clone may have no active hooks.
 
 ## Checks
 
@@ -30,7 +30,7 @@ Follow [operational-rules.md](./operational-rules.md). Apply the stricter rule w
 
 - **Branch before committing.** Use one worktree per agent. Preserve existing edits. On a broken tree show recent commits and tags, propose recovery and wait. Tag a passing restore point before risky work.
 - Stage named paths. Commit each passing change with its regression test on the feature branch. Get separate approval for a default-branch commit, push, PR or merge. Never rewrite pushed history or skip hooks. Ask before discarding edits.
-- For refusal class (a), fix your change. For (b), unknown refusals or permission denials, stop and report the exact message. Never retry a disguised command. Use `npx ai-coding-rules-scaffold blocks` for refusal history. Leave guard removal to the user.
+- For refusal class (a), fix your change. For (b), unknown refusals or permission denials, stop and report the exact message. Never retry a disguised command. Use `scaffold-blocks.sh` from the same checkout for refusal history. Leave guard removal to the user.
 
 ## Destructive actions and live data
 

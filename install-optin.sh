@@ -336,7 +336,7 @@ print_not_enabled_summary() {
     echo "  (none: every opt-in protection above is already enabled in this project)"
   fi
   echo ""
-  echo "Check what is armed at any time: ./scaffold-doctor.sh, or 'npx ai-coding-rules-scaffold doctor' if you did not clone this repo."
+  echo "Check the installation from this project with bash \"$SCAFFOLD_DIR/scaffold-doctor.sh\""
 }
 
 # print_history_scan_note (P-05): check-secrets and gitleaks.yml only ever

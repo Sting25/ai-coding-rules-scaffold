@@ -6,8 +6,6 @@ versioning follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [v0.21.0] - 2026-12-27
-
 ### Added
 
 - **An opt-in coverage ratchet by uncovered-line count (#289).**
@@ -146,8 +144,7 @@ versioning follows [SemVer](https://semver.org/).
 
 ### Changed
 
-- Shortened the agent instructions and all 15 coding rules. Existing projects keep their local documents on upgrade. See the [upgrade guide](README.md#upgrade-an-existing-project).
-- The scaffold repository runs its Linux suite in parallel and checks real commits with installed hooks on macOS and Git for Windows. The full macOS suite runs nightly, on demand and before publishing. This schedule does not change generated project workflows (#310, #311).
+- Starting with v0.21.0, install the scaffold from GitHub or Homebrew. The npm distribution and npx entry point have been retired. JavaScript projects retain their dependency checks.
 
 - **`coding-rules.md` names no stack (#243).** Language, framework and tool
   names (Python and TypeScript defaults, logging libraries, the FastAPI and
@@ -168,8 +165,6 @@ versioning follows [SemVer](https://semver.org/).
 - **Stack-specific go-live text moved out of `AGENTS.md` (#243).** The backend-as-a-service check now lives in `RECOMMENDATIONS.md`; rule numbers are unchanged.
 
 ### Fixed
-
-- The pre-commit hook restores overlapping unstaged edits from the saved index delta. A rejected commit can now leave a correction in the working copy even when the staged version contains a binary change (#311).
 
 - **`agent-precheck` refuses a plus-refspec push and a `git -C <dir>` push with
   a force flag (#270).** A leading `+` on a push refspec forces that ref with

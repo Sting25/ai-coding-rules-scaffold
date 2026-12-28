@@ -54,9 +54,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # number, and a 0 floor guards nothing: the file could be emptied and the run
 # would still be green.
 # Counting the declared skips lets them carry their real numbers on every
-# machine, so an early stop is caught whether the tool was there or not. A case
-# that skips without saying how much it skipped still has to use a 0 floor
-# (cases/11, entirely inside a `command -v npm && command -v jq` gate).
+# machine, so an early stop is caught whether the tool was there or not.
 #
 # Otherwise the floors are MEASURED with the optional, `command -v`-gated tools
 # ABSENT from PATH (ruff, actionlint, jq, php, tsc, prettier), because those
@@ -82,7 +80,7 @@ CASE_FLOORS=(
   "08-overrides-gitleaks.sh:14"
   "09-toolchain-clobber.sh:33"
   "10-ci-diff-scope.sh:12"
-  "11-npm-bundle.sh:0"
+  "11-distribution.sh:3"
   "12-install-backup-cap.sh:4"
   "13-devsetup-guards.sh:12"
   "14-shell-install-mode.sh:5"

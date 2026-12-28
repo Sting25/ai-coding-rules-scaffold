@@ -757,7 +757,6 @@ in the scaffold repo)](#what-lands-in-your-project) above), so reach it one
 of two ways, run with your project as the current directory:
 
 ```sh
-npx ai-coding-rules-scaffold doctor              # works no matter how you installed
 <path to your scaffold clone>/scaffold-doctor.sh # if you have a git clone
 <path to your scaffold clone>/scaffold-doctor.sh --quiet # gaps + summary only, for CI / pre-flight use
 ```
@@ -780,8 +779,7 @@ file (or `-`), exit code, session id (or `-`) and a 12-character command hash
 (or `-`). One line is written per gate per refusing run, naming the first rule
 and file. The log never holds the command text or matched content, only rule
 ids, rule descriptions and paths. Past 1 MiB it rotates to
-`scaffold-blocks.log.1`, replacing any older one. `scaffold-blocks.sh` (or
-`npx ai-coding-rules-scaffold blocks`) summarises both files: counts per gate and per rule, and the longest retry
+`scaffold-blocks.log.1`, replacing any older one. `scaffold-blocks.sh` summarises both files: counts per gate and per rule, and the longest retry
 run. Logging is record-only: nothing reads the log to decide anything, and a
 missing helper (an older install) is silent (the shell gates also skip a
 helper that is not executable; the two Python gates and their TypeScript
@@ -828,7 +826,7 @@ with no `.github/workflows/coverage.yml` for months, every PR green on
 | `tests.yml` / `coverage.yml`                                                            | neither present, `lint.yml` installed                             | gap (#97's bug restated: CI runs lint only, no test ever executes)                                       |
 
 `scaffold-doctor.sh` sources `install-lib.sh` from its own directory (the same
-one it ships alongside in the npm package, the Homebrew formula, and a git
+one it ships alongside in the Homebrew formula and a git
 clone) to reuse this logic rather than duplicate it; if that file is ever
 missing next to it, the section reports a note instead of silently skipping
 it.
@@ -910,7 +908,7 @@ A `git pull` in the scaffold clone picks up new rules / patterns upstream.
   # add --dry-run or --all as needed
   ```
 
-- **npx install:** there is no persistent on-disk copy of the scaffold, so
+- **Legacy npx install:** there is no persistent on-disk copy of the scaffold, so
   `uninstall.sh` isn't directly available after an npx run. To uninstall,
   clone the repo temporarily and run it from there:
   ```sh

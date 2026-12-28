@@ -1,15 +1,6 @@
 name: release
 
-# Cuts a release when a version tag (vX.Y.Z) is pushed: re-runs the test suite,
-# publishes to npm via TRUSTED PUBLISHING (OIDC — no NPM_TOKEN, no 2FA prompt), and
-# creates the GitHub Release from the CHANGELOG. Maintainer CI — NOT installed into
-# consumer projects (unlike the *.yml.template files).
-#
-# One-time setup this depends on (see RELEASING.md): on npmjs.com, configure the
-# package's Trusted Publisher = GitHub Actions, org "Sting25", repo
-# "ai-coding-rules-scaffold", workflow filename "release.yml". Without it, the
-# publish step fails closed (npm rejects the OIDC exchange) — nothing half-ships.
-
+# Publish only to GitHub after the full test suite passes.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -30,50 +21,8 @@ jobs:
     permissions:
       contents: read
 
-  publish-npm:
-    needs: test
-    runs-on: ubuntu-latest
-    # HARDENING (opt-in, needs out-of-band config): this job publishes on any
-    # matching tag push — npm trusted publishing binds only org/repo/workflow,
-    # not a ref or environment, so anyone who can push a v* tag can mint a
-    # release. To gate it, add `environment: release` here, then in GitHub add
-    # required reviewers to that environment AND (optionally) set the environment
-    # in the npm trusted-publisher config; and/or add a tag-protection ruleset
-    # restricting who can create v* tags. Left un-gated by default so a fresh
-    # clone's release pipeline works without manual environment setup.
-    permissions:
-      contents: read
-      id-token: write  # mint the OIDC token npm trusted publishing verifies
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
-        with:
-          # Node 24 bundles npm >= 11.6; trusted publishing (OIDC) needs npm
-          # >= 11.5.1, so the bundled npm is already new enough — no ad-hoc upgrade.
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-          # Zero-dep package: nothing to cache. Disabling it also removes the
-          # cache-poisoning surface on this publish-triggered workflow.
-          package-manager-cache: false
-      - name: Verify the tag matches package.json version
-        # A tag whose version disagrees with package.json would publish the wrong
-        # version string — fail closed before touching the registry.
-        run: |
-          tag_ver="${GITHUB_REF_NAME#v}"
-          pkg_ver="$(node -p "require('./package.json').version")"
-          if [ "$tag_ver" != "$pkg_ver" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $pkg_ver"
-            exit 1
-          fi
-      - name: Publish to npm (OIDC trusted publishing, provenance auto)
-        # No NODE_AUTH_TOKEN: npm auto-detects the OIDC environment and exchanges
-        # it for a short-lived credential. Provenance is generated automatically.
-        run: npm publish
-
   github-release:
-    needs: publish-npm
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write  # create the GitHub Release
@@ -81,6 +30,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the tag matches the private project version
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
+          test "$GITHUB_REF_NAME" = "v$version"
       - name: Build release notes from the CHANGELOG section
         # Slice the `## [vX.Y.Z]` section up to the next `## [` heading. Matched by
         # literal prefix (not regex) so the tag can't inject a pattern, and fails
