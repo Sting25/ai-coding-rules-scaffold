@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .githooks/lib/check-hygiene — repo-hygiene guards that aren't secret- or
 # pattern-specific. Reads NUL-separated file paths on stdin (produced by
-# `git ... -z`). Three checks:
+# `git ... -z`). Four checks:
 #
 #   1. Merge-conflict markers. A committed `<<<<<<<` / `|||||||` / `>>>>>>>`
 #      marker means an unresolved conflict shipped — it breaks the build and is
@@ -51,11 +51,19 @@
 #     conflict-marker and case-collision checks still scan the same paths.
 #     Each skipped file is announced once in the output.
 #
-# A `scaffold-allow` marker (after a comment leader) exempts a conflict-marker or
-# hidden-Unicode line, for the rare doc that shows one on purpose.
+#   4. Raw control characters. A NUL, or another C0 control byte or DEL (tab,
+#      newline, carriage return and form feed excepted), in a file that is not
+#      a binary asset by extension. A NUL is refused whole-file and takes no
+#      marker; a real binary with an unlisted extension goes in
+#      `[rules.raw-control-char]` `exclude`. A file that opens with a UTF-16 or
+#      UTF-32 byte-order mark is decoded with iconv and its text is judged.
+#
+# A `scaffold-allow` marker (after a comment leader) exempts a conflict-marker,
+# hidden-Unicode or (non-NUL) raw-control-character line, for the rare file that
+# shows one on purpose.
 #
 # Per-project overrides (lib/scaffold-config, .scaffold.toml): the rule ids
-# `conflict-marker`, `case-collision`, and `hidden-unicode` can each be disabled
+# `conflict-marker`, `case-collision`, `hidden-unicode` and `raw-control-char` can each be disabled
 # or downgraded to a non-failing warning. Absent/unparseable config → all fully
 # enforced (safe).
 #
@@ -335,6 +343,94 @@ if [ "$HIDDEN_STATE" != disabled ]; then
       # Never echo the raw invisible bytes back to a terminal/CI log — sanitize
       # non-printing bytes to '.' so the offending line(s) are reviewable.
       printf '%s\n' "$m" | LC_ALL=C sed 's/[^[:print:][:space:]]/./g' | head -3 | sed 's/^/    /' >&2 || true
+    fi
+  done
+fi
+
+# --- 4. raw control characters ----------------------------------------------
+# A NUL early in a file makes git call it binary, so a reviewer sees no diff.
+# A real binary asset is told apart by its extension alone: judging by content
+# would let a padded source file pass as binary. Form feed is left alone.
+CTL_STATE=$(cfg rule-state raw-control-char); [ -n "$CTL_STATE" ] || CTL_STATE=error
+if [ "$CTL_STATE" != disabled ]; then
+  CTL_SET='\000-\010\013\016-\037\177'
+  CTL_RE=$'[\001-\010\013\016-\037\177]'
+  CTL_ENC=""
+  # The bytes to judge: the blob, or its text when it opens with a UTF-16/32 mark.
+  ctl_blob() {
+    if [ -n "$CTL_ENC" ]; then git show ":0:$1" 2>/dev/null | iconv -f "$CTL_ENC" -t UTF-8 2>/dev/null
+    else git show ":0:$1" 2>/dev/null; fi
+  }
+  ctl_count() { ctl_blob "$1" | LC_ALL=C tr -dc "$CTL_SET" | wc -c | tr -d ' '; }
+  # Its own list: the hidden-Unicode skip above must not widen with it.
+  ctl_binary_name() {
+    is_binary_asset_name "$1" && return 0
+    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+      *.tar|*.whl|*.icns|*.xlsx|*.xls|*.docx|*.doc|*.pptx|*.ppt|*.odt|*.ods|*.odp|\
+      *.npy|*.npz|*.pkl|*.p12|*.pfx|*.jks|*.der|*.gpg) return 0 ;;
+    esac
+    return 1
+  }
+  ctl_name() { case $1 in 00) echo " (NUL)" ;; 07) echo " (BEL)" ;; 08) echo " (backspace)" ;; 1b) echo " (ESC)" ;; 7f) echo " (DEL)" ;; esac; }
+  for file in "${FILES[@]}"; do
+    if ctl_binary_name "$file"; then continue; fi
+    CTL_ENC=""; undecoded=""
+    if ! n=$(ctl_count "$file"); then
+      # A path that is not in the index, or a submodule, has no blob to read.
+      # Any other unreadable blob must not pass as clean.
+      mode=$(git ls-files -s -- "$file" 2>/dev/null | head -1 | cut -c1-6 || true)
+      case $mode in ''|160000) continue ;; esac
+      emit "$CTL_STATE" "$file" "the staged file cannot be read (git show failed), so it was not checked for raw control characters" raw-control-char
+      continue
+    fi
+    [ "${n:-0}" -gt 0 ] || continue
+    if path_excluded raw-control-char "$file" ""; then
+      if [ "$CI_MODE" -eq 1 ]; then
+        echo "::notice file=$(ghesc prop "$file")::$(ghesc data "raw-control-char scan skipped (.scaffold.toml exclude)")"
+      else
+        echo "- $file: raw-control-char scan skipped (.scaffold.toml exclude)"
+      fi
+      continue
+    fi
+    # The NUL bytes of UTF-16 and UTF-32 are the encoding, not control characters.
+    bom=$(git show ":0:$file" 2>/dev/null | head -c 4 | od -An -tx1 | tr -d ' \n' || true)
+    case $bom in
+      fffe0000) CTL_ENC=UTF-32LE ;; 0000feff) CTL_ENC=UTF-32BE ;;
+      fffe*) CTL_ENC=UTF-16LE ;; feff*) CTL_ENC=UTF-16BE ;;
+    esac
+    if [ -n "$CTL_ENC" ]; then
+      # A file that does not decode is judged as the bytes it is.
+      if ctl_blob "$file" >/dev/null; then
+        n=$(ctl_count "$file" || true)
+        if [ "${n:-0}" -eq 0 ]; then
+          # Said aloud: git still shows no diff for this file.
+          if [ "$CI_MODE" -eq 1 ]; then
+            echo "::notice file=$(ghesc prop "$file")::$(ghesc data "$CTL_ENC text, checked after decoding (git shows no diff for it)")"
+          else
+            echo "- $file: $CTL_ENC text, checked after decoding (git shows no diff for it)"
+          fi
+          continue
+        fi
+      else
+        undecoded=" It opens with a $CTL_ENC mark but does not decode as $CTL_ENC."; CTL_ENC=""
+      fi
+    fi
+    allow="To allow this path, put exclude = [\"$file\"] under [rules.raw-control-char] in .scaffold.toml"
+    [ -z "$CTL_ENC" ] || undecoded=" (in the decoded $CTL_ENC text)"
+    z=$(ctl_blob "$file" | LC_ALL=C tr -dc '\000' | wc -c | tr -d ' ' || true)
+    if [ "${z:-0}" -gt 0 ]; then
+      ln=$(ctl_blob "$file" | LC_ALL=C tr -d '\001' | LC_ALL=C tr '\000' '\001' | LC_ALL=C grep -an -- $'\001' | head -1 | cut -d: -f1 || true)
+      emit "$CTL_STATE" "$file" "raw NUL byte 0x00 on line ${ln:-?} ($z in the file)$undecoded: a NUL in the first 8000 bytes of a file makes git call it binary and show a reviewer no diff. Write the escape (\\0, \\x00). $allow" raw-control-char
+      continue
+    fi
+    # A marker exempts its own line. No line cap: the bracket match is linear.
+    m=$(ctl_blob "$file" | LC_ALL=C grep -anE -- "$CTL_RE" \
+          | grep -aivE '(^[0-9]+:|[[:space:]])(#|//|/\*|<!--)[[:space:]]*scaffold-allow' | head -3 || true)
+    if [ -n "$m" ]; then
+      ln=${m%%:*}
+      hex=$(printf '%s\n' "$m" | head -1 | LC_ALL=C tr -dc "$CTL_SET" | head -c 1 | od -An -tx1 | tr -d ' \n' || true)
+      emit "$CTL_STATE" "$file" "raw control byte 0x$hex$(ctl_name "$hex") on line $ln$undecoded. Write its escape (\\x$hex) so the byte is visible in review, or end the line with a scaffold-allow comment. $allow" raw-control-char
+      printf '%s\n' "$m" | LC_ALL=C cut -c1-200 | LC_ALL=C tr '\001-\010\013-\037\177' '.' | LC_ALL=C sed 's/[^[:print:][:space:]]/./g' | sed 's/^/    /' >&2 || true
     fi
   done
 fi
